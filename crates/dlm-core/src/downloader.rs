@@ -7,7 +7,7 @@ use std::sync::atomic::{AtomicU64, Ordering};
 use std::time::Duration;
 
 use futures::StreamExt;
-use reqwest::header::RANGE;
+use reqwest::header::{CONTENT_RANGE, RANGE};
 use reqwest::{Client, StatusCode};
 use tokio::fs::{File, OpenOptions};
 use tokio::io::{AsyncSeekExt, AsyncWriteExt};
@@ -100,7 +100,24 @@ pub async fn download(
     cancel: watch::Receiver<bool>,
     checkpoint: &mut (dyn FnMut(&DownloadItem) -> Result<()> + Send),
 ) -> Result<Outcome> {
-    let result = run(client, item, config, events, cancel, checkpoint).await;
+    let mut result = run(
+        client,
+        item,
+        config,
+        events,
+        cancel.clone(),
+        checkpoint,
+        false,
+    )
+    .await;
+    if matches!(result, Err(Error::RangeIgnored)) {
+        // PRD: a server that ignores ranges has no range support; start over.
+        let _ = events.send(ProgressEvent::Notice(format!(
+            "{}: the server can't resume this download; starting over",
+            item.display_name()
+        )));
+        result = run(client, item, config, events, cancel, checkpoint, true).await;
+    }
     if let Err(e) = &result {
         item.status = DownloadStatus::Failed;
         item.error_message = Some(e.to_string());
@@ -115,6 +132,7 @@ async fn run(
     events: &UnboundedSender<ProgressEvent>,
     mut cancel: watch::Receiver<bool>,
     checkpoint: &mut (dyn FnMut(&DownloadItem) -> Result<()> + Send),
+    force_fresh: bool,
 ) -> Result<Outcome> {
     let url = validate_url(&item.url)?;
     // Disabled if the sender is dropped: then nothing can cancel.
@@ -136,28 +154,41 @@ async fn run(
         .or_else(|| info.file_name.clone())
         .unwrap_or_else(|| format!("download-{}", item.id));
     item.file_name = Some(name.clone());
-    item.total_size = info.total_size;
-    item.supports_ranges = info.supports_ranges;
-    item.etag = info.etag;
-    item.last_modified = info.last_modified;
-    item.status = DownloadStatus::Downloading;
-    item.error_message = None;
-    // Unknown or zero size: no segments, one plain stream.
-    item.segments = match info.total_size {
-        Some(total) if total > 0 => vec![Segment {
-            index: 0,
-            start: 0,
-            end: total - 1,
-            downloaded: 0,
-        }],
-        _ => Vec::new(),
-    };
-
     tokio::fs::create_dir_all(&item.output_dir).await?;
     let part = item
         .part_path()
         .ok_or_else(|| Error::State("download has no file name".into()))?;
-    File::create(&part).await?;
+    let part_len = tokio::fs::metadata(&part).await.ok().map(|m| m.len());
+    let decision = if force_fresh {
+        ResumeDecision::Fresh
+    } else {
+        resume_decision(item, &info, part_len)
+    };
+    if let ResumeDecision::Restart(reason) = &decision {
+        let _ = events.send(ProgressEvent::Notice(format!(
+            "{name}: {reason}; starting over"
+        )));
+    }
+
+    item.total_size = info.total_size;
+    item.supports_ranges = info.supports_ranges && !force_fresh;
+    item.etag = info.etag;
+    item.last_modified = info.last_modified;
+    item.status = DownloadStatus::Downloading;
+    item.error_message = None;
+    if decision != ResumeDecision::Resume {
+        // Unknown or zero size: no segments, one plain stream.
+        item.segments = match info.total_size {
+            Some(total) if total > 0 => vec![Segment {
+                index: 0,
+                start: 0,
+                end: total - 1,
+                downloaded: 0,
+            }],
+            _ => Vec::new(),
+        };
+        File::create(&part).await?;
+    }
     let _ = events.send(ProgressEvent::Started {
         file_name: name.clone(),
         total: item.total_size,
@@ -288,19 +319,41 @@ async fn fetch(
         request = request.header(RANGE, format!("bytes={from}-{to}"));
     }
     let response = check_status(request.send().await?)?;
-    if range.is_some() && response.status() != StatusCode::PARTIAL_CONTENT {
-        return Err(Error::RangeIgnored);
-    }
+    // Bytes this request may write; `None` means the whole body.
+    let mut remaining = match range {
+        Some((from, to)) => {
+            let content_range = response
+                .headers()
+                .get(CONTENT_RANGE)
+                .and_then(|v| v.to_str().ok())
+                .unwrap_or("");
+            // A 200, or a 206 for other bytes, would land at the wrong offset.
+            if response.status() != StatusCode::PARTIAL_CONTENT
+                || !content_range.starts_with(&format!("bytes {from}-"))
+            {
+                return Err(Error::RangeIgnored);
+            }
+            Some(to - from + 1)
+        }
+        None => None,
+    };
     let mut file = OpenOptions::new().write(true).open(&part).await?;
     file.seek(SeekFrom::Start(offset)).await?;
     let mut body = response.bytes_stream();
     while let Some(chunk) = body.next().await {
         let chunk = chunk?;
-        file.write_all(&chunk).await?;
+        let take = remaining.map_or(chunk.len(), |r| chunk.len().min(r as usize));
+        file.write_all(&chunk[..take]).await?;
         // Count only bytes the OS has received, so saved progress never
         // runs ahead of the file.
         file.flush().await?;
-        counter.fetch_add(chunk.len() as u64, Ordering::Relaxed);
+        counter.fetch_add(take as u64, Ordering::Relaxed);
+        if let Some(r) = remaining.as_mut() {
+            *r -= take as u64;
+            if *r == 0 {
+                break; // ignore anything the server sends past the range
+            }
+        }
     }
     Ok(())
 }
