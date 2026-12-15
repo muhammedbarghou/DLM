@@ -51,18 +51,28 @@ impl AppState {
         serde_json::from_str(&text).map_err(|e| fail(&e))
     }
 
-    /// Writes to `<path>.tmp`, then renames it over `path`, so a crash mid-write
-    /// never leaves a half-written state file.
+    /// Writes to `<path>.tmp`, flushes it to disk, then renames it over `path`,
+    /// so neither a crash nor a power cut leaves a half-written state file.
     pub fn save(&self, path: &Path) -> Result<()> {
-        if let Some(dir) = path.parent() {
-            std::fs::create_dir_all(dir)?;
-        }
+        self.write_atomically(path)
+            .map_err(|e| Error::State(format!("{}: {e}", path.display())))
+    }
+
+    fn write_atomically(&self, path: &Path) -> std::io::Result<()> {
+        use std::io::Write;
+        let dir = path
+            .parent()
+            .filter(|d| !d.as_os_str().is_empty())
+            .unwrap_or(Path::new("."));
+        std::fs::create_dir_all(dir)?;
         let tmp = path.with_extension("json.tmp");
-        let text = serde_json::to_string_pretty(self)
-            .map_err(|e| Error::State(format!("{}: {e}", path.display())))?;
-        std::fs::write(&tmp, text)?;
+        let text = serde_json::to_vec_pretty(self)?;
+        let mut file = std::fs::File::create(&tmp)?;
+        file.write_all(&text)?;
+        file.sync_all()?;
         std::fs::rename(&tmp, path)?;
-        Ok(())
+        // Make the rename itself durable.
+        std::fs::File::open(dir)?.sync_all()
     }
 }
 
@@ -213,6 +223,19 @@ mod tests {
         let err = AppState::load(&path).unwrap_err();
         assert!(err.to_string().contains("version 2"), "{err}");
         assert_eq!(std::fs::read_to_string(&path).unwrap(), text);
+    }
+
+    #[test]
+    fn state_save_error_names_the_file() {
+        let blocker = temp_file("blocker");
+        std::fs::create_dir_all(blocker.parent().unwrap()).unwrap();
+        std::fs::write(&blocker, "a file, not a folder").unwrap();
+        let path = blocker.join("state.json");
+        let err = AppState::default().save(&path).unwrap_err();
+        assert!(
+            err.to_string().contains(&path.display().to_string()),
+            "{err}"
+        );
     }
 
     #[test]
