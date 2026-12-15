@@ -7,7 +7,7 @@ use std::sync::atomic::{AtomicU64, Ordering};
 use std::time::Duration;
 
 use futures::StreamExt;
-use reqwest::header::RANGE;
+use reqwest::header::{CONTENT_RANGE, IF_RANGE, RANGE};
 use reqwest::{Client, StatusCode};
 use tokio::fs::{File, OpenOptions};
 use tokio::io::{AsyncSeekExt, AsyncWriteExt};
@@ -18,7 +18,7 @@ use url::Url;
 
 use crate::config::Config;
 use crate::error::{Error, Result};
-use crate::probe::{check_status, file_name_from_url, probe, validate_url};
+use crate::probe::{RemoteInfo, check_status, file_name_from_url, probe, validate_url};
 use crate::progress::ProgressEvent;
 use crate::state::{DownloadItem, DownloadStatus, Segment};
 
@@ -31,6 +31,60 @@ pub enum Outcome {
     Completed(PathBuf),
     /// Stopped because `cancel` became true; progress is in `item.segments`.
     Paused,
+}
+
+/// What to do with a download that may have saved progress.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum ResumeDecision {
+    /// Nothing downloaded yet: start from zero, nothing to explain.
+    Fresh,
+    /// Continue each segment from `start + downloaded`.
+    Resume,
+    /// Throw away the partial file and start from zero, for this reason.
+    Restart(String),
+}
+
+/// Decides whether `saved` progress can continue, given what the server
+/// says now (`remote`) and the length of the `.part` file (`None` if missing).
+pub fn resume_decision(
+    saved: &DownloadItem,
+    remote: &RemoteInfo,
+    part_len: Option<u64>,
+) -> ResumeDecision {
+    if saved.downloaded() == 0 {
+        return ResumeDecision::Fresh;
+    }
+    let restart = |reason: &str| ResumeDecision::Restart(reason.to_string());
+    // Every byte counted as downloaded must actually be in the file.
+    let needed = saved
+        .segments
+        .iter()
+        .filter(|s| s.downloaded > 0)
+        .map(|s| s.start + s.downloaded)
+        .max()
+        .unwrap_or(0);
+    match part_len {
+        None => return restart("the partial file is missing"),
+        Some(len) if len < needed => {
+            return restart("the partial file is shorter than the saved progress");
+        }
+        Some(_) => {}
+    }
+    if !remote.supports_ranges {
+        return restart("the server doesn't support resuming");
+    }
+    if remote.total_size != saved.total_size {
+        return restart("the remote file changed (different size)");
+    }
+    let differs =
+        |a: &Option<String>, b: &Option<String>| matches!((a, b), (Some(a), Some(b)) if a != b);
+    let both_etags = saved.etag.is_some() && remote.etag.is_some();
+    if (both_etags && differs(&saved.etag, &remote.etag))
+        || (!both_etags && differs(&saved.last_modified, &remote.last_modified))
+    {
+        return restart("the remote file changed");
+    }
+    ResumeDecision::Resume
 }
 
 /// Downloads `item` into `item.output_dir`.
@@ -46,7 +100,24 @@ pub async fn download(
     cancel: watch::Receiver<bool>,
     checkpoint: &mut (dyn FnMut(&DownloadItem) -> Result<()> + Send),
 ) -> Result<Outcome> {
-    let result = run(client, item, config, events, cancel, checkpoint).await;
+    let mut result = run(
+        client,
+        item,
+        config,
+        events,
+        cancel.clone(),
+        checkpoint,
+        false,
+    )
+    .await;
+    if matches!(result, Err(Error::RangeIgnored)) {
+        // PRD: a server that ignores ranges has no range support; start over.
+        let _ = events.send(ProgressEvent::Notice(format!(
+            "{}: the server can't resume this download; starting over",
+            item.display_name()
+        )));
+        result = run(client, item, config, events, cancel, checkpoint, true).await;
+    }
     if let Err(e) = &result {
         item.status = DownloadStatus::Failed;
         item.error_message = Some(e.to_string());
@@ -61,6 +132,7 @@ async fn run(
     events: &UnboundedSender<ProgressEvent>,
     mut cancel: watch::Receiver<bool>,
     checkpoint: &mut (dyn FnMut(&DownloadItem) -> Result<()> + Send),
+    force_fresh: bool,
 ) -> Result<Outcome> {
     let url = validate_url(&item.url)?;
     // Disabled if the sender is dropped: then nothing can cancel.
@@ -82,28 +154,41 @@ async fn run(
         .or_else(|| info.file_name.clone())
         .unwrap_or_else(|| format!("download-{}", item.id));
     item.file_name = Some(name.clone());
-    item.total_size = info.total_size;
-    item.supports_ranges = info.supports_ranges;
-    item.etag = info.etag;
-    item.last_modified = info.last_modified;
-    item.status = DownloadStatus::Downloading;
-    item.error_message = None;
-    // Unknown or zero size: no segments, one plain stream.
-    item.segments = match info.total_size {
-        Some(total) if total > 0 => vec![Segment {
-            index: 0,
-            start: 0,
-            end: total - 1,
-            downloaded: 0,
-        }],
-        _ => Vec::new(),
-    };
-
     tokio::fs::create_dir_all(&item.output_dir).await?;
     let part = item
         .part_path()
         .ok_or_else(|| Error::State("download has no file name".into()))?;
-    File::create(&part).await?;
+    let part_len = tokio::fs::metadata(&part).await.ok().map(|m| m.len());
+    let decision = if force_fresh {
+        ResumeDecision::Fresh
+    } else {
+        resume_decision(item, &info, part_len)
+    };
+    if let ResumeDecision::Restart(reason) = &decision {
+        let _ = events.send(ProgressEvent::Notice(format!(
+            "{name}: {reason}; starting over"
+        )));
+    }
+
+    item.total_size = info.total_size;
+    item.supports_ranges = info.supports_ranges && !force_fresh;
+    item.etag = info.etag;
+    item.last_modified = info.last_modified;
+    item.status = DownloadStatus::Downloading;
+    item.error_message = None;
+    if decision != ResumeDecision::Resume {
+        // Unknown or zero size: no segments, one plain stream.
+        item.segments = match info.total_size {
+            Some(total) if total > 0 => vec![Segment {
+                index: 0,
+                start: 0,
+                end: total - 1,
+                downloaded: 0,
+            }],
+            _ => Vec::new(),
+        };
+        File::create(&part).await?;
+    }
     let _ = events.send(ProgressEvent::Started {
         file_name: name.clone(),
         total: item.total_size,
@@ -136,6 +221,9 @@ async fn run(
             _ = ticker.tick() => {
                 sync(item);
                 let _ = events.send(ProgressEvent::Progress { downloaded: downloaded() });
+                // Counters were read first, so after this every counted byte is
+                // on disk even if the power goes before the next save.
+                sync_to_disk(&part).await?;
                 checkpoint(item)?;
             }
             true = &mut cancelled => {
@@ -143,6 +231,7 @@ async fn run(
                 while tasks.join_next().await.is_some() {}
                 sync(item);
                 item.status = DownloadStatus::Paused;
+                sync_to_disk(&part).await?;
                 checkpoint(item)?;
                 return Ok(Outcome::Paused);
             }
@@ -168,6 +257,12 @@ async fn run(
     Ok(Outcome::Completed(target))
 }
 
+/// Flushes the file's data to the disk itself (not just to the OS).
+async fn sync_to_disk(path: &Path) -> Result<()> {
+    File::open(path).await?.sync_data().await?;
+    Ok(())
+}
+
 /// Spawns one task per unfinished segment (or one plain stream when there are
 /// no segments). Returns each task's shared byte counter and the task set.
 fn start_tasks(
@@ -177,11 +272,18 @@ fn start_tasks(
     part: &Path,
 ) -> (Vec<Arc<AtomicU64>>, JoinSet<Result<()>>) {
     let mut tasks = JoinSet::new();
+    // If-Range needs a strong validator: a strong ETag, else Last-Modified.
+    let if_range = item
+        .etag
+        .clone()
+        .filter(|e| !e.starts_with("W/"))
+        .or_else(|| item.last_modified.clone());
     if item.segments.is_empty() {
         let counter = Arc::new(AtomicU64::new(0));
         tasks.spawn(fetch(
             client.clone(),
             url.clone(),
+            None,
             None,
             part.to_path_buf(),
             0,
@@ -204,6 +306,7 @@ fn start_tasks(
             client.clone(),
             url.clone(),
             range,
+            if_range.clone(),
             part.to_path_buf(),
             offset,
             counter,
@@ -225,6 +328,7 @@ async fn fetch(
     client: Client,
     url: Url,
     range: Option<(u64, u64)>,
+    if_range: Option<String>,
     part: PathBuf,
     offset: u64,
     counter: Arc<AtomicU64>,
@@ -232,21 +336,48 @@ async fn fetch(
     let mut request = client.get(url);
     if let Some((from, to)) = range {
         request = request.header(RANGE, format!("bytes={from}-{to}"));
+        // If the file changed since the probe, the server sends 200 with the
+        // whole new file, which becomes RangeIgnored and a clean restart.
+        if let Some(validator) = if_range {
+            request = request.header(IF_RANGE, validator);
+        }
     }
     let response = check_status(request.send().await?)?;
-    if range.is_some() && response.status() != StatusCode::PARTIAL_CONTENT {
-        return Err(Error::RangeIgnored);
-    }
+    // Bytes this request may write; `None` means the whole body.
+    let mut remaining = match range {
+        Some((from, to)) => {
+            let content_range = response
+                .headers()
+                .get(CONTENT_RANGE)
+                .and_then(|v| v.to_str().ok())
+                .unwrap_or("");
+            // A 200, or a 206 for other bytes, would land at the wrong offset.
+            if response.status() != StatusCode::PARTIAL_CONTENT
+                || !content_range.starts_with(&format!("bytes {from}-"))
+            {
+                return Err(Error::RangeIgnored);
+            }
+            Some(to - from + 1)
+        }
+        None => None,
+    };
     let mut file = OpenOptions::new().write(true).open(&part).await?;
     file.seek(SeekFrom::Start(offset)).await?;
     let mut body = response.bytes_stream();
     while let Some(chunk) = body.next().await {
         let chunk = chunk?;
-        file.write_all(&chunk).await?;
+        let take = remaining.map_or(chunk.len(), |r| chunk.len().min(r as usize));
+        file.write_all(&chunk[..take]).await?;
         // Count only bytes the OS has received, so saved progress never
         // runs ahead of the file.
         file.flush().await?;
-        counter.fetch_add(chunk.len() as u64, Ordering::Relaxed);
+        counter.fetch_add(take as u64, Ordering::Relaxed);
+        if let Some(r) = remaining.as_mut() {
+            *r -= take as u64;
+            if *r == 0 {
+                break; // ignore anything the server sends past the range
+            }
+        }
     }
     Ok(())
 }
@@ -272,6 +403,140 @@ pub fn unique_path(dir: &Path, name: &str) -> PathBuf {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// A paused item: 1000 bytes, 400 done, ETag "a", Last-Modified "mon".
+    fn saved() -> DownloadItem {
+        let mut item = DownloadItem::new(
+            1,
+            "https://x.test/f".into(),
+            Some("f".into()),
+            "/tmp".into(),
+        );
+        item.total_size = Some(1000);
+        item.supports_ranges = true;
+        item.etag = Some("\"a\"".into());
+        item.last_modified = Some("mon".into());
+        item.segments = vec![Segment {
+            index: 0,
+            start: 0,
+            end: 999,
+            downloaded: 400,
+        }];
+        item
+    }
+
+    fn remote() -> RemoteInfo {
+        RemoteInfo {
+            total_size: Some(1000),
+            supports_ranges: true,
+            etag: Some("\"a\"".into()),
+            last_modified: Some("mon".into()),
+            file_name: None,
+        }
+    }
+
+    fn is_restart(decision: ResumeDecision) -> bool {
+        matches!(decision, ResumeDecision::Restart(_))
+    }
+
+    #[test]
+    fn fresh_when_nothing_downloaded() {
+        let mut item = saved();
+        item.segments[0].downloaded = 0;
+        assert_eq!(
+            resume_decision(&item, &remote(), None),
+            ResumeDecision::Fresh
+        );
+        item.segments.clear();
+        assert_eq!(
+            resume_decision(&item, &remote(), Some(500)),
+            ResumeDecision::Fresh
+        );
+    }
+
+    #[test]
+    fn resume_when_unchanged() {
+        assert_eq!(
+            resume_decision(&saved(), &remote(), Some(400)),
+            ResumeDecision::Resume
+        );
+        assert_eq!(
+            resume_decision(&saved(), &remote(), Some(1000)),
+            ResumeDecision::Resume
+        );
+    }
+
+    #[test]
+    fn restart_when_etag_changed() {
+        let changed = RemoteInfo {
+            etag: Some("\"b\"".into()),
+            ..remote()
+        };
+        let ResumeDecision::Restart(reason) = resume_decision(&saved(), &changed, Some(400)) else {
+            panic!("expected restart");
+        };
+        assert!(reason.contains("changed"), "{reason}");
+    }
+
+    #[test]
+    fn restart_when_size_changed() {
+        let bigger = RemoteInfo {
+            total_size: Some(2000),
+            ..remote()
+        };
+        assert!(is_restart(resume_decision(&saved(), &bigger, Some(400))));
+        let unknown = RemoteInfo {
+            total_size: None,
+            ..remote()
+        };
+        assert!(is_restart(resume_decision(&saved(), &unknown, Some(400))));
+    }
+
+    #[test]
+    fn restart_when_ranges_unsupported() {
+        let no_ranges = RemoteInfo {
+            supports_ranges: false,
+            ..remote()
+        };
+        assert!(is_restart(resume_decision(&saved(), &no_ranges, Some(400))));
+    }
+
+    #[test]
+    fn restart_when_part_missing_or_short() {
+        assert!(is_restart(resume_decision(&saved(), &remote(), None)));
+        assert!(is_restart(resume_decision(&saved(), &remote(), Some(399))));
+    }
+
+    #[test]
+    fn missing_etag_now_compares_last_modified() {
+        let no_etag = RemoteInfo {
+            etag: None,
+            ..remote()
+        };
+        assert_eq!(
+            resume_decision(&saved(), &no_etag, Some(400)),
+            ResumeDecision::Resume
+        );
+        let no_etag_new_date = RemoteInfo {
+            etag: None,
+            last_modified: Some("tue".into()),
+            ..remote()
+        };
+        assert!(is_restart(resume_decision(
+            &saved(),
+            &no_etag_new_date,
+            Some(400)
+        )));
+        let nothing = RemoteInfo {
+            etag: None,
+            last_modified: None,
+            ..remote()
+        };
+        assert_eq!(
+            resume_decision(&saved(), &nothing, Some(400)),
+            ResumeDecision::Resume
+        );
+    }
 
     #[test]
     fn unique_path_appends_number() {
