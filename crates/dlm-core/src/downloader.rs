@@ -229,6 +229,8 @@ async fn run(
     let (counters, mut pool) = start_tasks(client, &url, item, &part, config.retries);
     // Parts the server turned away as busy (429/503), waiting for a free slot.
     let mut waiting: Vec<usize> = Vec::new();
+    // Connections freed while no part was waiting for one.
+    let mut free_slots = 0usize;
     let mut busy_retries = vec![0u8; pool.parts.len()];
     let sync = |item: &mut DownloadItem| {
         for (segment, counter) in item.segments.iter_mut().zip(&counters) {
@@ -249,9 +251,15 @@ async fn run(
                 None => break,
                 Some(Ok((_, Ok(())))) => {
                     // A connection is free: give it to a part that was turned away.
-                    if let Some(i) = waiting.pop() {
-                        pool.spawn(i, Duration::ZERO);
+                    match waiting.pop() {
+                        Some(i) => pool.spawn(i, Duration::ZERO),
+                        None => free_slots += 1,
                     }
+                }
+                // Busy, but a connection freed up since: take it now.
+                Some(Ok((i, Err(e)))) if is_busy(&e) && free_slots > 0 => {
+                    free_slots -= 1;
+                    pool.spawn(i, Duration::ZERO);
                 }
                 // Busy while other parts run: the server limits connections.
                 // Wait for one of them to finish instead of failing.

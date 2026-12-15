@@ -28,12 +28,11 @@ pub async fn run() -> Result<ExitCode> {
     let mut failed = 0;
 
     for (n, id) in ids.iter().enumerate() {
-        // Re-read: `dlm add`/`remove`/`clear` may have changed the queue meanwhile.
-        let (_, current) = super::load_state()?;
-        let Some(index) = current.index_of(*id) else {
-            continue; // removed while waiting its turn
+        // Mark it Downloading on disk first, so `dlm remove` refuses it from
+        // now on. `None`: it was removed while waiting its turn.
+        let Some(mut item) = AppState::claim(&path, *id)? else {
+            continue;
         };
-        let mut item = current.items[index].clone();
         let mut item_config = config.clone();
         if let Some(segments) = item.segment_count {
             item_config.segments = segments;

@@ -7,8 +7,9 @@ pub enum Error {
     // prints the whole chain, would show every cause twice.
     #[error("network error: {}", cause_chain(.0))]
     Http(reqwest::Error),
+    // Not `#[from]`, for the same reason as `Http`.
     #[error("file error: {0}")]
-    Io(#[from] std::io::Error),
+    Io(std::io::Error),
     #[error("server answered HTTP {code}{hint}", code = .0, hint = status_hint(*.0))]
     Status(u16),
     #[error("invalid URL '{0}': only http:// and https:// URLs are supported")]
@@ -27,6 +28,12 @@ pub enum Error {
 }
 
 pub type Result<T> = std::result::Result<T, Error>;
+
+impl From<std::io::Error> for Error {
+    fn from(error: std::io::Error) -> Self {
+        Error::Io(error)
+    }
+}
 
 impl From<reqwest::Error> for Error {
     fn from(error: reqwest::Error) -> Self {
@@ -95,6 +102,12 @@ mod tests {
             cause_chain(&error),
             "error decoding response body: end of file before message length reached"
         );
+    }
+
+    #[test]
+    fn io_errors_have_no_source_so_the_cli_prints_them_once() {
+        let error = Error::from(std::io::Error::from(std::io::ErrorKind::PermissionDenied));
+        assert!(std::error::Error::source(&error).is_none());
     }
 
     #[test]

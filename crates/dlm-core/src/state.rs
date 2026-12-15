@@ -55,12 +55,26 @@ impl AppState {
     /// next to it, so commands running at the same time never lose each
     /// other's changes. Nothing is saved if `change` fails.
     pub fn modify<T>(path: &Path, change: impl FnOnce(&mut AppState) -> Result<T>) -> Result<T> {
-        let lock = open_lock_file(&path.with_extension("lock"))?;
-        lock.lock()?; // released when `lock` is dropped, or if dlm dies
+        let lock_path = path.with_extension("lock");
+        let lock = open_lock_file(&lock_path)?;
+        // Released when `lock` is dropped, or if dlm dies.
+        lock.lock().map_err(|e| lock_error(&lock_path, e))?;
         let mut state = AppState::load(path)?;
         let out = change(&mut state)?;
         state.save(path)?;
         Ok(out)
+    }
+
+    /// Marks item `id` as `Downloading` in the saved state and returns it, or
+    /// `None` if it was removed. `dlm start` calls this before downloading,
+    /// so `dlm remove` sees the item is busy from the very first moment.
+    pub fn claim(path: &Path, id: u32) -> Result<Option<DownloadItem>> {
+        Self::modify(path, |state| {
+            Ok(state.index_of(id).map(|index| {
+                state.items[index].status = DownloadStatus::Downloading;
+                state.items[index].clone()
+            }))
+        })
     }
 
     /// Replaces the saved item with `item.id`, keeping every other change.
@@ -107,19 +121,27 @@ pub fn try_lock(path: &Path) -> Result<Option<std::fs::File>> {
     match file.try_lock() {
         Ok(()) => Ok(Some(file)),
         Err(std::fs::TryLockError::WouldBlock) => Ok(None),
-        Err(std::fs::TryLockError::Error(e)) => Err(e.into()),
+        Err(std::fs::TryLockError::Error(e)) => Err(lock_error(path, e)),
     }
 }
 
 fn open_lock_file(path: &Path) -> Result<std::fs::File> {
     if let Some(dir) = path.parent().filter(|d| !d.as_os_str().is_empty()) {
-        std::fs::create_dir_all(dir)?;
+        std::fs::create_dir_all(dir).map_err(|e| lock_error(path, e))?;
     }
-    Ok(std::fs::OpenOptions::new()
+    std::fs::OpenOptions::new()
         .create(true)
         .truncate(false)
         .write(true)
-        .open(path)?)
+        .open(path)
+        .map_err(|e| lock_error(path, e))
+}
+
+fn lock_error(path: &Path, error: std::io::Error) -> Error {
+    Error::State(format!(
+        "{}: {error} (check that the folder exists and you can write to it)",
+        path.display()
+    ))
 }
 
 /// `<XDG data dir>/dlm/state.json`, usually `~/.local/share/dlm/state.json`.
@@ -388,6 +410,32 @@ mod tests {
         ids.sort_unstable();
         assert_eq!(ids, (1..=8).collect::<Vec<_>>());
         assert_eq!(AppState::load(&path).unwrap().items.len(), 8);
+    }
+
+    #[test]
+    fn claim_marks_downloading_on_disk() {
+        let path = temp_file("claim");
+        sample().save(&path).unwrap();
+        let item = AppState::claim(&path, 1).unwrap().unwrap();
+        assert_eq!(item.status, DownloadStatus::Downloading);
+        assert_eq!(
+            AppState::load(&path).unwrap().items[0].status,
+            DownloadStatus::Downloading
+        );
+        assert!(AppState::claim(&path, 99).unwrap().is_none());
+    }
+
+    #[test]
+    fn lock_error_names_the_file() {
+        let blocker = temp_file("lock-blocker");
+        std::fs::create_dir_all(blocker.parent().unwrap()).unwrap();
+        std::fs::write(&blocker, "a file, not a folder").unwrap();
+        let path = blocker.join("dlm.lock");
+        let err = try_lock(&path).unwrap_err();
+        assert!(
+            err.to_string().contains(&path.display().to_string()),
+            "{err}"
+        );
     }
 
     #[test]
