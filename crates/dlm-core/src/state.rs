@@ -1,9 +1,77 @@
-//! Download items and their progress.
+//! Download items and their progress, saved to `~/.local/share/dlm/state.json`.
 
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::time::{SystemTime, UNIX_EPOCH};
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+use serde::{Deserialize, Serialize};
+
+use crate::error::{Error, Result};
+
+/// The state file format this version of dlm reads and writes.
+pub const STATE_VERSION: u32 = 1;
+
+/// Everything `dlm` remembers between runs.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct AppState {
+    pub version: u32,
+    pub next_id: u32,
+    pub items: Vec<DownloadItem>,
+}
+
+impl Default for AppState {
+    fn default() -> Self {
+        Self {
+            version: STATE_VERSION,
+            next_id: 1,
+            items: Vec::new(),
+        }
+    }
+}
+
+impl AppState {
+    /// Reads `path`; a missing file gives an empty state.
+    pub fn load(path: &Path) -> Result<AppState> {
+        let fail = |e: &dyn std::fmt::Display| Error::State(format!("{}: {e}", path.display()));
+        let text = match std::fs::read_to_string(path) {
+            Ok(text) => text,
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(AppState::default()),
+            Err(e) => return Err(fail(&e)),
+        };
+        #[derive(Deserialize)]
+        struct Header {
+            version: u32,
+        }
+        let header: Header = serde_json::from_str(&text).map_err(|e| fail(&e))?;
+        if header.version > STATE_VERSION {
+            return Err(fail(&format!(
+                "written by a newer dlm (state version {}); this dlm reads version {STATE_VERSION}",
+                header.version
+            )));
+        }
+        serde_json::from_str(&text).map_err(|e| fail(&e))
+    }
+
+    /// Writes to `<path>.tmp`, then renames it over `path`, so a crash mid-write
+    /// never leaves a half-written state file.
+    pub fn save(&self, path: &Path) -> Result<()> {
+        if let Some(dir) = path.parent() {
+            std::fs::create_dir_all(dir)?;
+        }
+        let tmp = path.with_extension("json.tmp");
+        let text = serde_json::to_string_pretty(self)
+            .map_err(|e| Error::State(format!("{}: {e}", path.display())))?;
+        std::fs::write(&tmp, text)?;
+        std::fs::rename(&tmp, path)?;
+        Ok(())
+    }
+}
+
+/// `<XDG data dir>/dlm/state.json`, usually `~/.local/share/dlm/state.json`.
+pub fn state_path() -> Option<PathBuf> {
+    directories::ProjectDirs::from("", "", "dlm").map(|d| d.data_dir().join("state.json"))
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 pub enum DownloadStatus {
     Queued,
     Downloading,
@@ -13,7 +81,7 @@ pub enum DownloadStatus {
 }
 
 /// One byte range of a file. Resume point = `start + downloaded`.
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Segment {
     pub index: u8,
     /// First byte, inclusive.
@@ -33,7 +101,7 @@ impl Segment {
     }
 }
 
-#[derive(Debug, Clone, PartialEq)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct DownloadItem {
     pub id: u32,
     pub url: String,
@@ -50,6 +118,7 @@ pub struct DownloadItem {
     pub created_at: u64,
     pub error_message: Option<String>,
     /// Segment count requested with `--segments`; `None` means use the config.
+    #[serde(default)]
     pub segment_count: Option<u8>,
 }
 
@@ -79,5 +148,82 @@ impl DownloadItem {
     /// Bytes on disk so far.
     pub fn downloaded(&self) -> u64 {
         self.segments.iter().map(|s| s.downloaded).sum()
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn temp_file(name: &str) -> PathBuf {
+        let dir = std::env::temp_dir().join(format!("dlm-state-{}-{name}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        dir.join("state.json")
+    }
+
+    fn sample() -> AppState {
+        let mut item = DownloadItem::new(1, "https://x.test/a.iso".into(), None, "/tmp".into());
+        item.segments.push(Segment {
+            index: 0,
+            start: 0,
+            end: 99,
+            downloaded: 40,
+        });
+        item.status = DownloadStatus::Paused;
+        AppState {
+            version: 1,
+            next_id: 2,
+            items: vec![item],
+        }
+    }
+
+    #[test]
+    fn state_missing_file_is_empty() {
+        let state = AppState::load(&temp_file("missing")).unwrap();
+        assert_eq!(state, AppState::default());
+        assert_eq!((state.version, state.next_id), (1, 1));
+    }
+
+    #[test]
+    fn state_round_trip() {
+        let path = temp_file("round");
+        sample().save(&path).unwrap();
+        assert_eq!(AppState::load(&path).unwrap(), sample());
+    }
+
+    #[test]
+    fn state_save_is_atomic() {
+        let path = temp_file("atomic");
+        AppState::default().save(&path).unwrap();
+        sample().save(&path).unwrap();
+        assert_eq!(AppState::load(&path).unwrap(), sample());
+        let names: Vec<_> = std::fs::read_dir(path.parent().unwrap())
+            .unwrap()
+            .map(|e| e.unwrap().file_name())
+            .collect();
+        assert_eq!(names, vec!["state.json"]);
+    }
+
+    #[test]
+    fn state_rejects_newer_version() {
+        let path = temp_file("newer");
+        std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+        let text = r#"{"version":2,"next_id":1,"items":[]}"#;
+        std::fs::write(&path, text).unwrap();
+        let err = AppState::load(&path).unwrap_err();
+        assert!(err.to_string().contains("version 2"), "{err}");
+        assert_eq!(std::fs::read_to_string(&path).unwrap(), text);
+    }
+
+    #[test]
+    fn state_reports_corrupt_file() {
+        let path = temp_file("corrupt");
+        std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+        std::fs::write(&path, "{ not json").unwrap();
+        let err = AppState::load(&path).unwrap_err();
+        assert!(
+            err.to_string().contains(&path.display().to_string()),
+            "{err}"
+        );
     }
 }
