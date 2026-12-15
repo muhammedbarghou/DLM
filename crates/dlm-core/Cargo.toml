@@ -5,3 +5,13 @@ edition.workspace = true
 license.workspace = true
 
 [dependencies]
+directories = "6.0.0"
+futures = "0.3.34"
+reqwest = { version = "0.13.5", features = ["stream"] }
+thiserror = "2.0.21"
+tokio = { version = "1.54.2", features = ["fs", "io-util", "time", "sync", "macros", "rt"] }
+url = "2.5.9"
+
+[dev-dependencies]
+tokio = { version = "1.54.2", features = ["fs", "io-util", "time", "sync", "macros", "rt", "rt-multi-thread"] }
+wiremock = "0.6.5"
