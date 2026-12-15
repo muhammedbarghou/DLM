@@ -1,9 +1,77 @@
-// TODO(Muhammed, M0 Task 2): write `Cli`, `Command`, `ConfigAction` and
-// `DownloadArgs` here, then make `main` parse and `match` the command.
-// The tests below describe exactly what they must accept and reject.
+use std::path::PathBuf;
+
+use clap::{Args, Parser, Subcommand};
+
+/// A simple download manager for Linux.
+#[derive(Parser)]
+#[command(name = "dlm", version, about)]
+struct Cli {
+    #[command(subcommand)]
+    command: Command,
+}
+
+#[derive(Subcommand)]
+enum Command {
+    /// Add a URL to the download queue
+    Add(DownloadArgs),
+    /// Show all items in the queue
+    List,
+    /// Download all queued and paused items
+    Start,
+    /// Remove an item from the queue
+    Remove {
+        /// ID of the item, as shown by `dlm list`
+        id: u32,
+        /// Also delete the downloaded or partial file
+        #[arg(long)]
+        delete_file: bool,
+    },
+    /// Remove all completed items from the list (files stay on disk)
+    Clear,
+    /// Download a URL now, without the queue
+    Get(DownloadArgs),
+    /// Show configuration information
+    Config {
+        #[command(subcommand)]
+        action: ConfigAction,
+    },
+}
+
+#[derive(Subcommand)]
+enum ConfigAction {
+    /// Print the config file location
+    Path,
+}
+
+/// Options shared by `add` and `get`.
+#[derive(Args)]
+struct DownloadArgs {
+    /// The URL to download
+    url: String,
+    /// Folder to save the file in
+    #[arg(long)]
+    output: Option<PathBuf>,
+    /// File name to save as
+    #[arg(long)]
+    name: Option<String>,
+    /// Number of parallel parts (1-16)
+    #[arg(long, value_parser = clap::value_parser!(u8).range(1..=16))]
+    segments: Option<u8>,
+}
 
 fn main() {
-    println!("Hello, world!");
+    let cli = Cli::parse();
+    let name = match cli.command {
+        Command::Add(_) => "add",
+        Command::List => "list",
+        Command::Start => "start",
+        Command::Remove { .. } => "remove",
+        Command::Clear => "clear",
+        Command::Get(_) => "get",
+        Command::Config { .. } => "config",
+    };
+    eprintln!("dlm {name}: not implemented yet");
+    std::process::exit(1);
 }
 
 #[cfg(test)]
