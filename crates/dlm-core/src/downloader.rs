@@ -226,7 +226,10 @@ async fn run(
         total: item.total_size,
     });
 
-    let (counters, mut tasks) = start_tasks(client, &url, item, &part, config.retries);
+    let (counters, mut pool) = start_tasks(client, &url, item, &part, config.retries);
+    // Parts the server turned away as busy (429/503), waiting for a free slot.
+    let mut waiting: Vec<usize> = Vec::new();
+    let mut busy_retries = vec![0u8; pool.parts.len()];
     let sync = |item: &mut DownloadItem| {
         for (segment, counter) in item.segments.iter_mut().zip(&counters) {
             segment.downloaded = counter.load(Ordering::Relaxed);
@@ -242,18 +245,31 @@ async fn run(
     let mut ticker = tokio::time::interval(TICK);
     loop {
         tokio::select! {
-            joined = tasks.join_next() => match joined {
+            joined = pool.tasks.join_next() => match joined {
                 None => break,
-                Some(Ok(Ok(()))) => {}
-                Some(Ok(Err(e))) => {
-                    let e = stop(&mut tasks, e).await;
+                Some(Ok((_, Ok(())))) => {
+                    // A connection is free: give it to a part that was turned away.
+                    if let Some(i) = waiting.pop() {
+                        pool.spawn(i, Duration::ZERO);
+                    }
+                }
+                // Busy while other parts run: the server limits connections.
+                // Wait for one of them to finish instead of failing.
+                Some(Ok((i, Err(e)))) if is_busy(&e) && !pool.tasks.is_empty() => waiting.push(i),
+                // Busy with nothing else running: an ordinary retry with a delay.
+                Some(Ok((i, Err(e)))) if is_busy(&e) && busy_retries[i] < config.retries => {
+                    busy_retries[i] += 1;
+                    pool.spawn(i, RETRY_DELAY * u32::from(busy_retries[i]));
+                }
+                Some(Ok((_, Err(e)))) => {
+                    let e = stop(&mut pool.tasks, e).await;
                     // Keep the progress so a later `start` can resume.
                     sync(item);
                     let _ = sync_to_disk(&part).await;
                     return Err(e);
                 }
                 Some(Err(join_error)) => {
-                    let e = stop(&mut tasks, Error::Io(join_error.into())).await;
+                    let e = stop(&mut pool.tasks, Error::Io(join_error.into())).await;
                     sync(item);
                     let _ = sync_to_disk(&part).await;
                     return Err(e);
@@ -268,8 +284,8 @@ async fn run(
                 checkpoint(item)?;
             }
             true = &mut cancelled => {
-                tasks.abort_all();
-                while tasks.join_next().await.is_some() {}
+                pool.tasks.abort_all();
+                while pool.tasks.join_next().await.is_some() {}
                 sync(item);
                 item.status = DownloadStatus::Paused;
                 sync_to_disk(&part).await?;
@@ -305,15 +321,14 @@ async fn sync_to_disk(path: &Path) -> Result<()> {
 }
 
 /// Spawns one task per unfinished segment (or one plain stream when there are
-/// no segments). Returns each task's shared byte counter and the task set.
+/// no segments). Returns each segment's shared byte counter and the pool.
 fn start_tasks(
     client: &Client,
     url: &Url,
     item: &DownloadItem,
     part: &Path,
     retries: u8,
-) -> (Vec<Arc<AtomicU64>>, JoinSet<Result<()>>) {
-    let mut tasks = JoinSet::new();
+) -> (Vec<Arc<AtomicU64>>, Pool) {
     let job = Job {
         client: client.clone(),
         url: url.clone(),
@@ -327,22 +342,77 @@ fn start_tasks(
         can_range: item.supports_ranges,
         retries,
     };
+    let whole_file = item.segments.len() <= 1;
+    let parts: Vec<PartSpec> = if item.segments.is_empty() {
+        vec![PartSpec {
+            start: 0,
+            end: None,
+            whole_file,
+            counter: Arc::new(AtomicU64::new(0)),
+        }]
+    } else {
+        item.segments
+            .iter()
+            .map(|s| PartSpec {
+                start: s.start,
+                end: Some(s.end),
+                whole_file,
+                counter: Arc::new(AtomicU64::new(s.downloaded)),
+            })
+            .collect()
+    };
+    let counters = parts.iter().map(|p| p.counter.clone()).collect();
+    let unfinished: Vec<usize> = item
+        .segments
+        .iter()
+        .enumerate()
+        .filter(|(_, s)| !s.is_done())
+        .map(|(i, _)| i)
+        .collect();
+    let mut pool = Pool {
+        job,
+        parts,
+        tasks: JoinSet::new(),
+    };
     if item.segments.is_empty() {
-        let counter = Arc::new(AtomicU64::new(0));
-        tasks.spawn(job.run(0, None, true, counter.clone()));
-        return (vec![counter], tasks);
+        pool.spawn(0, Duration::ZERO);
     }
-    let whole_file = item.segments.len() == 1;
-    let mut counters = Vec::new();
-    for segment in &item.segments {
-        let counter = Arc::new(AtomicU64::new(segment.downloaded));
-        counters.push(counter.clone());
-        if !segment.is_done() {
-            let job = job.clone();
-            tasks.spawn(job.run(segment.start, Some(segment.end), whole_file, counter));
-        }
+    for i in unfinished {
+        pool.spawn(i, Duration::ZERO);
     }
-    (counters, tasks)
+    (counters, pool)
+}
+
+/// One part of the file a task downloads.
+#[derive(Clone)]
+struct PartSpec {
+    start: u64,
+    end: Option<u64>,
+    whole_file: bool,
+    counter: Arc<AtomicU64>,
+}
+
+/// The running segment tasks. Each task reports its part's index.
+struct Pool {
+    job: Job,
+    parts: Vec<PartSpec>,
+    tasks: JoinSet<(usize, Result<()>)>,
+}
+
+impl Pool {
+    /// Starts part `i` after `delay`.
+    fn spawn(&mut self, i: usize, delay: Duration) {
+        let job = self.job.clone();
+        let part = self.parts[i].clone();
+        self.tasks.spawn(async move {
+            tokio::time::sleep(delay).await;
+            (
+                i,
+                job.run(part.start, part.end, part.whole_file, part.counter)
+                    .await,
+            )
+        });
+    }
 }
 
 /// What every segment task of one download shares.
@@ -393,13 +463,21 @@ impl Job {
             // Bytes already written can only be continued with a range request.
             let can_continue =
                 counter.load(Ordering::Relaxed) == 0 || (end.is_some() && self.can_range);
-            if attempt >= self.retries || !can_continue || !is_retryable(&error) {
+            // Busy replies go back to the supervisor, which waits for a free slot.
+            if attempt >= self.retries || !can_continue || !is_retryable(&error) || is_busy(&error)
+            {
                 return Err(error);
             }
             attempt += 1;
             tokio::time::sleep(RETRY_DELAY * u32::from(attempt)).await;
         }
     }
+}
+
+/// 429 Too Many Requests / 503 Service Unavailable: the server is busy,
+/// often because it limits connections per client.
+fn is_busy(error: &Error) -> bool {
+    matches!(error, Error::Status(429 | 503))
 }
 
 /// Network trouble and server errors may pass; client errors and a server
@@ -409,7 +487,7 @@ fn is_retryable(error: &Error) -> bool {
 }
 
 /// Aborts the remaining tasks, waits for them to stop, and returns `error`.
-async fn stop(tasks: &mut JoinSet<Result<()>>, error: Error) -> Error {
+async fn stop(tasks: &mut JoinSet<(usize, Result<()>)>, error: Error) -> Error {
     tasks.abort_all();
     while tasks.join_next().await.is_some() {}
     error

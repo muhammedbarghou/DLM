@@ -26,11 +26,12 @@ fn config() -> Config {
 }
 
 /// Serves `data()`, answering any `Range: bytes=a-b` with 206 when `ranges`
-/// is on. Requests starting at `fail_at.0` get a 500 `fail_at.1` times.
+/// is on. A request starting at a `fail_at` offset gets that status, as many
+/// times as listed.
 /// Records every request's Range header (`None` for plain GETs).
 struct RangeServer {
     ranges: bool,
-    fail_at: Mutex<Option<(u64, usize)>>,
+    fail_at: Mutex<Vec<(u64, usize, u16)>>,
     seen: Mutex<Vec<Option<String>>>,
 }
 
@@ -53,12 +54,16 @@ impl Respond for Shared {
         };
         let (from, to) = range.trim_start_matches("bytes=").split_once('-').unwrap();
         let (from, to): (u64, u64) = (from.parse().unwrap(), to.parse().unwrap());
-        if let Some((at, left)) = self.0.fail_at.lock().unwrap().as_mut()
-            && *at == from
-            && *left > 0
+        if let Some((_, left, status)) = self
+            .0
+            .fail_at
+            .lock()
+            .unwrap()
+            .iter_mut()
+            .find(|(at, left, _)| *at == from && *left > 0)
         {
             *left -= 1;
-            return ResponseTemplate::new(500);
+            return ResponseTemplate::new(*status);
         }
         ResponseTemplate::new(206)
             .insert_header(
@@ -69,7 +74,7 @@ impl Respond for Shared {
     }
 }
 
-async fn server(ranges: bool, fail_at: Option<(u64, usize)>) -> (MockServer, Arc<RangeServer>) {
+async fn server(ranges: bool, fail_at: Vec<(u64, usize, u16)>) -> (MockServer, Arc<RangeServer>) {
     let state = Arc::new(RangeServer {
         ranges,
         fail_at: Mutex::new(fail_at),
@@ -114,7 +119,7 @@ fn range_requests(state: &RangeServer) -> Vec<String> {
 
 #[tokio::test]
 async fn segmented_download_is_byte_identical() {
-    let (server, state) = server(true, None).await;
+    let (server, state) = server(true, vec![]).await;
     let dir = temp_dir("identical");
     let mut item = DownloadItem::new(1, format!("{}/f.bin", server.uri()), None, dir.clone());
 
@@ -135,7 +140,7 @@ async fn segmented_download_is_byte_identical() {
 
 #[tokio::test]
 async fn segments_one_forces_single_stream() {
-    let (server, state) = server(true, None).await;
+    let (server, state) = server(true, vec![]).await;
     let dir = temp_dir("one");
     let mut item = DownloadItem::new(1, format!("{}/f.bin", server.uri()), None, dir.clone());
     let config = Config {
@@ -151,7 +156,7 @@ async fn segments_one_forces_single_stream() {
 
 #[tokio::test]
 async fn no_range_support_uses_one_stream() {
-    let (server, state) = server(false, None).await;
+    let (server, state) = server(false, vec![]).await;
     let dir = temp_dir("no-ranges");
     let mut item = DownloadItem::new(1, format!("{}/f.bin", server.uri()), None, dir.clone());
 
@@ -163,7 +168,7 @@ async fn no_range_support_uses_one_stream() {
 
 #[tokio::test]
 async fn failed_segment_retries_and_completes() {
-    let (server, state) = server(true, Some((100_000, 1))).await;
+    let (server, state) = server(true, vec![(100_000, 1, 500)]).await;
     let dir = temp_dir("retry");
     let mut item = DownloadItem::new(1, format!("{}/f.bin", server.uri()), None, dir.clone());
 
@@ -179,7 +184,7 @@ async fn failed_segment_retries_and_completes() {
 
 #[tokio::test]
 async fn segment_failure_keeps_progress() {
-    let (server, _state) = server(true, Some((100_000, usize::MAX))).await;
+    let (server, _state) = server(true, vec![(100_000, usize::MAX, 500)]).await;
     let dir = temp_dir("fail");
     let mut item = DownloadItem::new(1, format!("{}/f.bin", server.uri()), None, dir.clone());
     let config = Config {
@@ -198,7 +203,7 @@ async fn segment_failure_keeps_progress() {
 
 #[tokio::test]
 async fn resume_multi_segment_requests_only_missing_bytes() {
-    let (server, state) = server(true, None).await;
+    let (server, state) = server(true, vec![]).await;
     let dir = temp_dir("resume");
     let mut item = DownloadItem::new(
         1,
@@ -230,4 +235,39 @@ async fn resume_multi_segment_requests_only_missing_bytes() {
         range_requests(&state),
         ["bytes=150000-199999", "bytes=200000-299999"]
     );
+}
+
+#[tokio::test]
+async fn busy_segments_wait_for_a_free_slot() {
+    // Like a server that allows 2 connections: the 3rd and 4th get "busy" once.
+    let (server, _state) = server(true, vec![(200_000, 1, 503), (300_000, 1, 429)]).await;
+    let dir = temp_dir("busy");
+    let mut item = DownloadItem::new(1, format!("{}/f.bin", server.uri()), None, dir.clone());
+    let config = Config {
+        retries: 0,
+        ..config()
+    };
+
+    run(&mut item, &config).await.unwrap();
+
+    assert_eq!(std::fs::read(dir.join("f.bin")).unwrap(), data());
+}
+
+#[tokio::test]
+async fn always_busy_server_still_fails() {
+    let busy = (0..4).map(|i| (i * 100_000, usize::MAX, 503)).collect();
+    let (server, _state) = server(true, busy).await;
+    let dir = temp_dir("always-busy");
+    let mut item = DownloadItem::new(1, format!("{}/f.bin", server.uri()), None, dir.clone());
+    let config = Config {
+        retries: 1,
+        ..config()
+    };
+
+    let result = tokio::time::timeout(std::time::Duration::from_secs(10), run(&mut item, &config))
+        .await
+        .expect("must give up, not wait forever");
+
+    assert!(matches!(result, Err(Error::Status(503))), "{result:?}");
+    assert_eq!(item.status, DownloadStatus::Failed);
 }
