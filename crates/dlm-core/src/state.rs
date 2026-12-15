@@ -155,6 +155,44 @@ impl DownloadItem {
         }
     }
 
+    /// The name to show: the known file name, else one from the URL.
+    pub fn display_name(&self) -> String {
+        self.file_name
+            .clone()
+            .or_else(|| {
+                url::Url::parse(&self.url)
+                    .ok()
+                    .and_then(|u| crate::probe::file_name_from_url(&u))
+            })
+            .unwrap_or_else(|| format!("download-{}", self.id))
+    }
+
+    /// Where the finished file is (or will be).
+    pub fn file_path(&self) -> Option<PathBuf> {
+        Some(self.output_dir.join(self.file_name.as_ref()?))
+    }
+
+    /// Where the unfinished file is written.
+    pub fn part_path(&self) -> Option<PathBuf> {
+        Some(
+            self.output_dir
+                .join(format!("{}.part", self.file_name.as_ref()?)),
+        )
+    }
+
+    /// Deletes the finished file (if completed) or the `.part` file. A file
+    /// that doesn't exist is not an error.
+    pub fn delete_files(&self) -> Result<()> {
+        let path = match self.status {
+            DownloadStatus::Completed => self.file_path(),
+            _ => self.part_path(),
+        };
+        match path.map(std::fs::remove_file) {
+            Some(Err(e)) if e.kind() != std::io::ErrorKind::NotFound => Err(e.into()),
+            _ => Ok(()),
+        }
+    }
+
     /// Bytes on disk so far.
     pub fn downloaded(&self) -> u64 {
         self.segments.iter().map(|s| s.downloaded).sum()
