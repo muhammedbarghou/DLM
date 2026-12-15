@@ -35,6 +35,9 @@ pub fn show_progress(
                     bar.set_message(format!("{prefix}{file_name}").trim().to_string());
                 }
                 ProgressEvent::Progress { downloaded } => bar.set_position(downloaded),
+                // A hidden bar (not started yet, or stderr isn't a terminal)
+                // drops println, so print the notice directly.
+                ProgressEvent::Notice(text) if bar.is_hidden() => eprintln!("{text}"),
                 ProgressEvent::Notice(text) => bar.println(text),
             }
         }

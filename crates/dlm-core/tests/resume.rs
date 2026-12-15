@@ -69,6 +69,9 @@ async fn mount_range(server: &MockServer, content_range: &str, body: Vec<u8>) {
             "range",
             format!("bytes={DONE}-{}", SIZE - 1).as_str(),
         ))
+        // If-Range makes a server whose file changed send the whole new file
+        // (200) instead of splicing new bytes onto old ones.
+        .and(header("if-range", "\"a\""))
         .respond_with(
             ResponseTemplate::new(206)
                 .insert_header("content-range", content_range)

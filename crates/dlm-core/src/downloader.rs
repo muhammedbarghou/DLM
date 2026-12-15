@@ -7,7 +7,7 @@ use std::sync::atomic::{AtomicU64, Ordering};
 use std::time::Duration;
 
 use futures::StreamExt;
-use reqwest::header::{CONTENT_RANGE, RANGE};
+use reqwest::header::{CONTENT_RANGE, IF_RANGE, RANGE};
 use reqwest::{Client, StatusCode};
 use tokio::fs::{File, OpenOptions};
 use tokio::io::{AsyncSeekExt, AsyncWriteExt};
@@ -221,6 +221,9 @@ async fn run(
             _ = ticker.tick() => {
                 sync(item);
                 let _ = events.send(ProgressEvent::Progress { downloaded: downloaded() });
+                // Counters were read first, so after this every counted byte is
+                // on disk even if the power goes before the next save.
+                sync_to_disk(&part).await?;
                 checkpoint(item)?;
             }
             true = &mut cancelled => {
@@ -228,6 +231,7 @@ async fn run(
                 while tasks.join_next().await.is_some() {}
                 sync(item);
                 item.status = DownloadStatus::Paused;
+                sync_to_disk(&part).await?;
                 checkpoint(item)?;
                 return Ok(Outcome::Paused);
             }
@@ -253,6 +257,12 @@ async fn run(
     Ok(Outcome::Completed(target))
 }
 
+/// Flushes the file's data to the disk itself (not just to the OS).
+async fn sync_to_disk(path: &Path) -> Result<()> {
+    File::open(path).await?.sync_data().await?;
+    Ok(())
+}
+
 /// Spawns one task per unfinished segment (or one plain stream when there are
 /// no segments). Returns each task's shared byte counter and the task set.
 fn start_tasks(
@@ -262,11 +272,18 @@ fn start_tasks(
     part: &Path,
 ) -> (Vec<Arc<AtomicU64>>, JoinSet<Result<()>>) {
     let mut tasks = JoinSet::new();
+    // If-Range needs a strong validator: a strong ETag, else Last-Modified.
+    let if_range = item
+        .etag
+        .clone()
+        .filter(|e| !e.starts_with("W/"))
+        .or_else(|| item.last_modified.clone());
     if item.segments.is_empty() {
         let counter = Arc::new(AtomicU64::new(0));
         tasks.spawn(fetch(
             client.clone(),
             url.clone(),
+            None,
             None,
             part.to_path_buf(),
             0,
@@ -289,6 +306,7 @@ fn start_tasks(
             client.clone(),
             url.clone(),
             range,
+            if_range.clone(),
             part.to_path_buf(),
             offset,
             counter,
@@ -310,6 +328,7 @@ async fn fetch(
     client: Client,
     url: Url,
     range: Option<(u64, u64)>,
+    if_range: Option<String>,
     part: PathBuf,
     offset: u64,
     counter: Arc<AtomicU64>,
@@ -317,6 +336,11 @@ async fn fetch(
     let mut request = client.get(url);
     if let Some((from, to)) = range {
         request = request.header(RANGE, format!("bytes={from}-{to}"));
+        // If the file changed since the probe, the server sends 200 with the
+        // whole new file, which becomes RangeIgnored and a clean restart.
+        if let Some(validator) = if_range {
+            request = request.header(IF_RANGE, validator);
+        }
     }
     let response = check_status(request.send().await?)?;
     // Bytes this request may write; `None` means the whole body.
