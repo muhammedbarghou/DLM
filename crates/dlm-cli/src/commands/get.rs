@@ -2,12 +2,12 @@
 
 use std::process::ExitCode;
 
-use anyhow::{Context, Result};
+use anyhow::Result;
 use dlm_core::config::Config;
 use dlm_core::downloader::{Outcome, download};
-use dlm_core::probe::{build_client, sanitize_file_name, validate_url};
+use dlm_core::probe::{build_client, validate_url};
 use dlm_core::state::DownloadItem;
-use tokio::sync::{mpsc, watch};
+use tokio::sync::mpsc;
 
 use crate::DownloadArgs;
 use crate::ui;
@@ -18,17 +18,14 @@ pub async fn run(args: DownloadArgs) -> Result<ExitCode> {
         config.segments = segments;
     }
     validate_url(&args.url)?;
-    let name = args
-        .name
-        .map(|n| sanitize_file_name(&n).with_context(|| format!("invalid file name '{n}'")))
-        .transpose()?;
+    let name = super::checked_name(args.name)?;
     let output = args.output.unwrap_or_else(|| config.download_dir.clone());
     let mut item = DownloadItem::new(0, args.url, name, output);
 
     let client = build_client(&config)?;
     let (events, rx) = mpsc::unbounded_channel();
     let bar = ui::show_progress(rx, String::new());
-    let cancel = cancel_on_ctrl_c();
+    let cancel = super::cancel_on_ctrl_c();
 
     let result = download(
         &client,
@@ -44,10 +41,7 @@ pub async fn run(args: DownloadArgs) -> Result<ExitCode> {
 
     // `get` can't resume, so a partial file is useless: remove it on failure
     // or interrupt. (`dlm add` + `dlm start` keep partial files and resume.)
-    let part = item
-        .file_name
-        .as_ref()
-        .map(|n| item.output_dir.join(format!("{n}.part")));
+    let part = item.part_path();
     let remove_part = || {
         if let Some(part) = &part {
             let _ = std::fs::remove_file(part);
@@ -69,15 +63,4 @@ pub async fn run(args: DownloadArgs) -> Result<ExitCode> {
             Err(e.into())
         }
     }
-}
-
-/// A flag that turns true when the user presses Ctrl+C.
-pub fn cancel_on_ctrl_c() -> watch::Receiver<bool> {
-    let (tx, rx) = watch::channel(false);
-    tokio::spawn(async move {
-        if tokio::signal::ctrl_c().await.is_ok() {
-            let _ = tx.send(true);
-        }
-    });
-    rx
 }

@@ -100,7 +100,9 @@ async fn run(
     };
 
     tokio::fs::create_dir_all(&item.output_dir).await?;
-    let part = item.output_dir.join(format!("{name}.part"));
+    let part = item
+        .part_path()
+        .ok_or_else(|| Error::State("download has no file name".into()))?;
     File::create(&part).await?;
     let _ = events.send(ProgressEvent::Started {
         file_name: name.clone(),

@@ -3,7 +3,7 @@
 A small CLI download manager: progress bar, resume, parallel segments, a simple queue.
 Full spec: [PRD-dlm-2026-12-14.md](PRD-dlm-2026-12-14.md). Read the relevant PRD section before any milestone.
 
-**Current milestone: M0** (setup). Code done; waiting on explain-back and merge of PR #1. Update this line when a milestone is done.
+**Current milestone: M3** (queue commands). M0–M2 are merged. Update this line when a milestone is done.
 
 The project has two equal goals: a tool Muhammed uses daily, and learning Rust (he is a complete beginner) plus disciplined work with an AI agent. **You are a pair programmer and teacher, not a code vending machine.** Every line must end up understood by Muhammed.
 

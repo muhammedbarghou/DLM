@@ -68,11 +68,11 @@ async fn main() -> ExitCode {
     let cli = Cli::parse();
     let result = match cli.command {
         Command::Get(args) => commands::get::run(args).await,
-        Command::Add(_) => not_yet("add"),
-        Command::List => not_yet("list"),
-        Command::Start => not_yet("start"),
-        Command::Remove { .. } => not_yet("remove"),
-        Command::Clear => not_yet("clear"),
+        Command::Add(args) => commands::add::run(args),
+        Command::List => commands::list::run(),
+        Command::Start => commands::start::run().await,
+        Command::Remove { id, delete_file } => commands::remove::run(id, delete_file),
+        Command::Clear => commands::clear::run(),
         Command::Config {
             action: ConfigAction::Path,
         } => commands::config::path(),
@@ -81,10 +81,6 @@ async fn main() -> ExitCode {
         eprintln!("error: {e:#}");
         ExitCode::FAILURE
     })
-}
-
-fn not_yet(name: &str) -> anyhow::Result<ExitCode> {
-    anyhow::bail!("dlm {name}: not implemented yet")
 }
 
 #[cfg(test)]

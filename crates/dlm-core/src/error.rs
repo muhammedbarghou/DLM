@@ -15,6 +15,8 @@ pub enum Error {
     Config(String),
     #[error("state file problem: {0}")]
     State(String),
+    #[error("no download with ID {0}")]
+    NotFound(u32),
     #[error("server ignored the byte range request")]
     RangeIgnored,
 }
