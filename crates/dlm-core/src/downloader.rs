@@ -44,7 +44,7 @@ pub async fn download(
     config: &Config,
     events: &UnboundedSender<ProgressEvent>,
     cancel: watch::Receiver<bool>,
-    checkpoint: &mut dyn FnMut(&DownloadItem) -> Result<()>,
+    checkpoint: &mut (dyn FnMut(&DownloadItem) -> Result<()> + Send),
 ) -> Result<Outcome> {
     let result = run(client, item, config, events, cancel, checkpoint).await;
     if let Err(e) = &result {
@@ -60,10 +60,20 @@ async fn run(
     _config: &Config,
     events: &UnboundedSender<ProgressEvent>,
     mut cancel: watch::Receiver<bool>,
-    checkpoint: &mut dyn FnMut(&DownloadItem) -> Result<()>,
+    checkpoint: &mut (dyn FnMut(&DownloadItem) -> Result<()> + Send),
 ) -> Result<Outcome> {
     let url = validate_url(&item.url)?;
-    let info = probe(client, &url).await?;
+    // Disabled if the sender is dropped: then nothing can cancel.
+    let cancelled = async move { cancel.wait_for(|&c| c).await.is_ok() };
+    tokio::pin!(cancelled);
+    let info = tokio::select! {
+        info = probe(client, &url) => info?,
+        true = &mut cancelled => {
+            item.status = DownloadStatus::Paused;
+            checkpoint(item)?;
+            return Ok(Outcome::Paused);
+        }
+    };
 
     let name = item
         .file_name
@@ -91,11 +101,7 @@ async fn run(
 
     tokio::fs::create_dir_all(&item.output_dir).await?;
     let part = item.output_dir.join(format!("{name}.part"));
-    let file = File::create(&part).await?;
-    if let Some(total) = item.total_size {
-        file.set_len(total).await?;
-    }
-    drop(file);
+    File::create(&part).await?;
     let _ = events.send(ProgressEvent::Started {
         file_name: name.clone(),
         total: item.total_size,
@@ -114,8 +120,6 @@ async fn run(
             .sum::<u64>()
     };
 
-    let cancelled = async move { cancel.wait_for(|&c| c).await.is_ok() };
-    tokio::pin!(cancelled);
     let mut ticker = tokio::time::interval(TICK);
     loop {
         tokio::select! {
@@ -132,7 +136,6 @@ async fn run(
                 let _ = events.send(ProgressEvent::Progress { downloaded: downloaded() });
                 checkpoint(item)?;
             }
-            // Disabled if the sender is dropped: then nothing can cancel.
             true = &mut cancelled => {
                 tasks.abort_all();
                 while tasks.join_next().await.is_some() {}

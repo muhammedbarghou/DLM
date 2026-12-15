@@ -42,18 +42,31 @@ pub async fn run(args: DownloadArgs) -> Result<ExitCode> {
     drop(events);
     bar.await?;
 
-    match result? {
-        Outcome::Completed(path) => {
+    // `get` can't resume, so a partial file is useless: remove it on failure
+    // or interrupt. (`dlm add` + `dlm start` keep partial files and resume.)
+    let part = item
+        .file_name
+        .as_ref()
+        .map(|n| item.output_dir.join(format!("{n}.part")));
+    let remove_part = || {
+        if let Some(part) = &part {
+            let _ = std::fs::remove_file(part);
+        }
+    };
+    match result {
+        Ok(Outcome::Completed(path)) => {
             let size = std::fs::metadata(&path).map(|m| m.len()).unwrap_or(0);
             println!("Saved {} ({})", path.display(), ui::human_bytes(size));
             Ok(ExitCode::SUCCESS)
         }
-        Outcome::Paused => {
-            let part = item
-                .output_dir
-                .join(format!("{}.part", item.file_name.unwrap_or_default()));
-            eprintln!("Interrupted. Partial file kept: {}", part.display());
+        Ok(Outcome::Paused) => {
+            remove_part();
+            eprintln!("Interrupted. Use `dlm add` and `dlm start` for downloads you can resume.");
             Ok(ExitCode::from(130))
+        }
+        Err(e) => {
+            remove_part();
+            Err(e.into())
         }
     }
 }

@@ -177,3 +177,73 @@ async fn downloads_without_content_length() {
         total: None
     }));
 }
+
+#[tokio::test]
+async fn downloads_inside_spawned_task() {
+    // tokio::spawn needs a Send future; this fails to compile if download() isn't.
+    let server = MockServer::start().await;
+    Mock::given(method("GET"))
+        .respond_with(ResponseTemplate::new(200).set_body_bytes(body(10)))
+        .mount(&server)
+        .await;
+    let dir = temp_dir("spawned");
+    let mut item = DownloadItem::new(1, format!("{}/s.bin", server.uri()), None, dir.clone());
+    let handle = tokio::spawn(async move {
+        let client = build_client(&Config::default()).unwrap();
+        let (tx, _rx) = mpsc::unbounded_channel();
+        let (_cancel_tx, cancel_rx) = watch::channel(false);
+        download(
+            &client,
+            &mut item,
+            &Config::default(),
+            &tx,
+            cancel_rx,
+            &mut |_| Ok(()),
+        )
+        .await
+    });
+    handle.await.unwrap().unwrap();
+    assert_eq!(files_in(&dir), vec!["s.bin"]);
+}
+
+#[tokio::test]
+async fn cancel_during_probe_returns_paused_without_files() {
+    let server = MockServer::start().await;
+    Mock::given(wiremock::matchers::any())
+        .respond_with(
+            ResponseTemplate::new(200)
+                .set_body_bytes(body(10))
+                .set_delay(std::time::Duration::from_secs(10)),
+        )
+        .mount(&server)
+        .await;
+    let dir = temp_dir("cancel-probe");
+    let mut item = DownloadItem::new(1, format!("{}/slow.bin", server.uri()), None, dir.clone());
+    let client = build_client(&Config::default()).unwrap();
+    let (tx, _rx) = mpsc::unbounded_channel();
+    let (cancel_tx, cancel_rx) = watch::channel(false);
+    tokio::spawn(async move {
+        tokio::time::sleep(std::time::Duration::from_millis(100)).await;
+        cancel_tx.send(true).unwrap();
+        // Keep the sender alive so the receiver doesn't see it dropped.
+        tokio::time::sleep(std::time::Duration::from_secs(30)).await;
+    });
+
+    let result = tokio::time::timeout(
+        std::time::Duration::from_secs(3),
+        download(
+            &client,
+            &mut item,
+            &Config::default(),
+            &tx,
+            cancel_rx,
+            &mut |_| Ok(()),
+        ),
+    )
+    .await
+    .expect("cancel should stop the probe quickly");
+
+    assert_eq!(result.unwrap(), Outcome::Paused);
+    assert_eq!(item.status, DownloadStatus::Paused);
+    assert!(files_in(&dir).is_empty());
+}
