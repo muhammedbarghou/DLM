@@ -18,7 +18,7 @@ use url::Url;
 
 use crate::config::Config;
 use crate::error::{Error, Result};
-use crate::probe::{check_status, file_name_from_url, probe, validate_url};
+use crate::probe::{RemoteInfo, check_status, file_name_from_url, probe, validate_url};
 use crate::progress::ProgressEvent;
 use crate::state::{DownloadItem, DownloadStatus, Segment};
 
@@ -31,6 +31,60 @@ pub enum Outcome {
     Completed(PathBuf),
     /// Stopped because `cancel` became true; progress is in `item.segments`.
     Paused,
+}
+
+/// What to do with a download that may have saved progress.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum ResumeDecision {
+    /// Nothing downloaded yet: start from zero, nothing to explain.
+    Fresh,
+    /// Continue each segment from `start + downloaded`.
+    Resume,
+    /// Throw away the partial file and start from zero, for this reason.
+    Restart(String),
+}
+
+/// Decides whether `saved` progress can continue, given what the server
+/// says now (`remote`) and the length of the `.part` file (`None` if missing).
+pub fn resume_decision(
+    saved: &DownloadItem,
+    remote: &RemoteInfo,
+    part_len: Option<u64>,
+) -> ResumeDecision {
+    if saved.downloaded() == 0 {
+        return ResumeDecision::Fresh;
+    }
+    let restart = |reason: &str| ResumeDecision::Restart(reason.to_string());
+    // Every byte counted as downloaded must actually be in the file.
+    let needed = saved
+        .segments
+        .iter()
+        .filter(|s| s.downloaded > 0)
+        .map(|s| s.start + s.downloaded)
+        .max()
+        .unwrap_or(0);
+    match part_len {
+        None => return restart("the partial file is missing"),
+        Some(len) if len < needed => {
+            return restart("the partial file is shorter than the saved progress");
+        }
+        Some(_) => {}
+    }
+    if !remote.supports_ranges {
+        return restart("the server doesn't support resuming");
+    }
+    if remote.total_size != saved.total_size {
+        return restart("the remote file changed (different size)");
+    }
+    let differs =
+        |a: &Option<String>, b: &Option<String>| matches!((a, b), (Some(a), Some(b)) if a != b);
+    let both_etags = saved.etag.is_some() && remote.etag.is_some();
+    if (both_etags && differs(&saved.etag, &remote.etag))
+        || (!both_etags && differs(&saved.last_modified, &remote.last_modified))
+    {
+        return restart("the remote file changed");
+    }
+    ResumeDecision::Resume
 }
 
 /// Downloads `item` into `item.output_dir`.
@@ -272,6 +326,140 @@ pub fn unique_path(dir: &Path, name: &str) -> PathBuf {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// A paused item: 1000 bytes, 400 done, ETag "a", Last-Modified "mon".
+    fn saved() -> DownloadItem {
+        let mut item = DownloadItem::new(
+            1,
+            "https://x.test/f".into(),
+            Some("f".into()),
+            "/tmp".into(),
+        );
+        item.total_size = Some(1000);
+        item.supports_ranges = true;
+        item.etag = Some("\"a\"".into());
+        item.last_modified = Some("mon".into());
+        item.segments = vec![Segment {
+            index: 0,
+            start: 0,
+            end: 999,
+            downloaded: 400,
+        }];
+        item
+    }
+
+    fn remote() -> RemoteInfo {
+        RemoteInfo {
+            total_size: Some(1000),
+            supports_ranges: true,
+            etag: Some("\"a\"".into()),
+            last_modified: Some("mon".into()),
+            file_name: None,
+        }
+    }
+
+    fn is_restart(decision: ResumeDecision) -> bool {
+        matches!(decision, ResumeDecision::Restart(_))
+    }
+
+    #[test]
+    fn fresh_when_nothing_downloaded() {
+        let mut item = saved();
+        item.segments[0].downloaded = 0;
+        assert_eq!(
+            resume_decision(&item, &remote(), None),
+            ResumeDecision::Fresh
+        );
+        item.segments.clear();
+        assert_eq!(
+            resume_decision(&item, &remote(), Some(500)),
+            ResumeDecision::Fresh
+        );
+    }
+
+    #[test]
+    fn resume_when_unchanged() {
+        assert_eq!(
+            resume_decision(&saved(), &remote(), Some(400)),
+            ResumeDecision::Resume
+        );
+        assert_eq!(
+            resume_decision(&saved(), &remote(), Some(1000)),
+            ResumeDecision::Resume
+        );
+    }
+
+    #[test]
+    fn restart_when_etag_changed() {
+        let changed = RemoteInfo {
+            etag: Some("\"b\"".into()),
+            ..remote()
+        };
+        let ResumeDecision::Restart(reason) = resume_decision(&saved(), &changed, Some(400)) else {
+            panic!("expected restart");
+        };
+        assert!(reason.contains("changed"), "{reason}");
+    }
+
+    #[test]
+    fn restart_when_size_changed() {
+        let bigger = RemoteInfo {
+            total_size: Some(2000),
+            ..remote()
+        };
+        assert!(is_restart(resume_decision(&saved(), &bigger, Some(400))));
+        let unknown = RemoteInfo {
+            total_size: None,
+            ..remote()
+        };
+        assert!(is_restart(resume_decision(&saved(), &unknown, Some(400))));
+    }
+
+    #[test]
+    fn restart_when_ranges_unsupported() {
+        let no_ranges = RemoteInfo {
+            supports_ranges: false,
+            ..remote()
+        };
+        assert!(is_restart(resume_decision(&saved(), &no_ranges, Some(400))));
+    }
+
+    #[test]
+    fn restart_when_part_missing_or_short() {
+        assert!(is_restart(resume_decision(&saved(), &remote(), None)));
+        assert!(is_restart(resume_decision(&saved(), &remote(), Some(399))));
+    }
+
+    #[test]
+    fn missing_etag_now_compares_last_modified() {
+        let no_etag = RemoteInfo {
+            etag: None,
+            ..remote()
+        };
+        assert_eq!(
+            resume_decision(&saved(), &no_etag, Some(400)),
+            ResumeDecision::Resume
+        );
+        let no_etag_new_date = RemoteInfo {
+            etag: None,
+            last_modified: Some("tue".into()),
+            ..remote()
+        };
+        assert!(is_restart(resume_decision(
+            &saved(),
+            &no_etag_new_date,
+            Some(400)
+        )));
+        let nothing = RemoteInfo {
+            etag: None,
+            last_modified: None,
+            ..remote()
+        };
+        assert_eq!(
+            resume_decision(&saved(), &nothing, Some(400)),
+            ResumeDecision::Resume
+        );
+    }
 
     #[test]
     fn unique_path_appends_number() {
