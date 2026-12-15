@@ -70,7 +70,7 @@ pub async fn run() -> Result<ExitCode> {
 
     if failed > 0 {
         eprintln!(
-            "{failed} of {} downloads failed. See `dlm list`.",
+            "{failed} of {} downloads failed. Run `dlm start` to retry, or `dlm remove <id>` to drop one.",
             ids.len()
         );
         return Ok(ExitCode::FAILURE);

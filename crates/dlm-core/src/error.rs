@@ -3,11 +3,13 @@
 /// Everything that can go wrong inside the download engine.
 #[derive(Debug, thiserror::Error)]
 pub enum Error {
-    #[error("network error: {0}")]
-    Http(#[from] reqwest::Error),
+    // Not `#[from]`: that would make reqwest a `source`, and the CLI, which
+    // prints the whole chain, would show every cause twice.
+    #[error("network error: {}", cause_chain(.0))]
+    Http(reqwest::Error),
     #[error("file error: {0}")]
     Io(#[from] std::io::Error),
-    #[error("server answered with HTTP {0}")]
+    #[error("server answered HTTP {code}{hint}", code = .0, hint = status_hint(*.0))]
     Status(u16),
     #[error("invalid URL '{0}': only http:// and https:// URLs are supported")]
     InvalidUrl(String),
@@ -25,3 +27,84 @@ pub enum Error {
 }
 
 pub type Result<T> = std::result::Result<T, Error>;
+
+impl From<reqwest::Error> for Error {
+    fn from(error: reqwest::Error) -> Self {
+        Error::Http(error)
+    }
+}
+
+/// `error` and each cause below it, joined with `: `, skipping a cause whose
+/// text is already shown.
+fn cause_chain(error: &dyn std::error::Error) -> String {
+    let mut text = error.to_string();
+    let mut cause = error.source();
+    while let Some(c) = cause {
+        let part = c.to_string();
+        if !text.contains(&part) {
+            text.push_str(": ");
+            text.push_str(&part);
+        }
+        cause = c.source();
+    }
+    text
+}
+
+/// What a common HTTP error code means for the user.
+fn status_hint(status: u16) -> &'static str {
+    match status {
+        401 | 403 => " (access denied: dlm can't download files that need a login)",
+        404 | 410 => " (not found: check the URL)",
+        429 | 503 => " (server busy: try again later)",
+        500..=599 => " (server problem: try again later)",
+        _ => "",
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[derive(Debug)]
+    struct Layer(&'static str, Option<Box<Layer>>);
+    impl std::fmt::Display for Layer {
+        fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+            f.write_str(self.0)
+        }
+    }
+    impl std::error::Error for Layer {
+        fn source(&self) -> Option<&(dyn std::error::Error + 'static)> {
+            self.1.as_deref().map(|l| l as _)
+        }
+    }
+
+    #[test]
+    fn cause_chain_skips_repeats() {
+        // reqwest repeats its message one level down.
+        let error = Layer(
+            "error decoding response body",
+            Some(Box::new(Layer(
+                "error decoding response body",
+                Some(Box::new(Layer(
+                    "end of file before message length reached",
+                    None,
+                ))),
+            ))),
+        );
+        assert_eq!(
+            cause_chain(&error),
+            "error decoding response body: end of file before message length reached"
+        );
+    }
+
+    #[test]
+    fn status_says_what_it_means() {
+        assert_eq!(
+            Error::Status(404).to_string(),
+            "server answered HTTP 404 (not found: check the URL)"
+        );
+        assert!(Error::Status(403).to_string().contains("access denied"));
+        assert!(Error::Status(503).to_string().contains("try again later"));
+        assert_eq!(Error::Status(418).to_string(), "server answered HTTP 418");
+    }
+}
