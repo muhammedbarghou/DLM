@@ -11,6 +11,10 @@ pub enum Error {
     Status(u16),
     #[error("invalid URL '{0}': only http:// and https:// URLs are supported")]
     InvalidUrl(String),
+    #[error("invalid config: {0}")]
+    Config(String),
+    #[error("state file problem: {0}")]
+    State(String),
     #[error("server ignored the byte range request")]
     RangeIgnored,
 }

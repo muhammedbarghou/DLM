@@ -73,7 +73,9 @@ async fn main() -> ExitCode {
         Command::Start => not_yet("start"),
         Command::Remove { .. } => not_yet("remove"),
         Command::Clear => not_yet("clear"),
-        Command::Config { .. } => not_yet("config"),
+        Command::Config {
+            action: ConfigAction::Path,
+        } => commands::config::path(),
     };
     result.unwrap_or_else(|e| {
         eprintln!("error: {e:#}");
