@@ -7,7 +7,7 @@ use dlm_core::config::Config;
 use dlm_core::downloader::{Outcome, download};
 use dlm_core::probe::{build_client, validate_url};
 use dlm_core::state::DownloadItem;
-use tokio::sync::{mpsc, watch};
+use tokio::sync::mpsc;
 
 use crate::DownloadArgs;
 use crate::ui;
@@ -25,7 +25,7 @@ pub async fn run(args: DownloadArgs) -> Result<ExitCode> {
     let client = build_client(&config)?;
     let (events, rx) = mpsc::unbounded_channel();
     let bar = ui::show_progress(rx, String::new());
-    let cancel = cancel_on_ctrl_c();
+    let cancel = super::cancel_on_ctrl_c();
 
     let result = download(
         &client,
@@ -66,15 +66,4 @@ pub async fn run(args: DownloadArgs) -> Result<ExitCode> {
             Err(e.into())
         }
     }
-}
-
-/// A flag that turns true when the user presses Ctrl+C.
-pub fn cancel_on_ctrl_c() -> watch::Receiver<bool> {
-    let (tx, rx) = watch::channel(false);
-    tokio::spawn(async move {
-        if tokio::signal::ctrl_c().await.is_ok() {
-            let _ = tx.send(true);
-        }
-    });
-    rx
 }

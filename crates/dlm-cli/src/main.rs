@@ -70,7 +70,7 @@ async fn main() -> ExitCode {
         Command::Get(args) => commands::get::run(args).await,
         Command::Add(args) => commands::add::run(args),
         Command::List => commands::list::run(),
-        Command::Start => not_yet("start"),
+        Command::Start => commands::start::run().await,
         Command::Remove { id, delete_file } => commands::remove::run(id, delete_file),
         Command::Clear => commands::clear::run(),
         Command::Config {
@@ -81,10 +81,6 @@ async fn main() -> ExitCode {
         eprintln!("error: {e:#}");
         ExitCode::FAILURE
     })
-}
-
-fn not_yet(name: &str) -> anyhow::Result<ExitCode> {
-    anyhow::bail!("dlm {name}: not implemented yet")
 }
 
 #[cfg(test)]
