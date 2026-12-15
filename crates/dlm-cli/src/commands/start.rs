@@ -2,17 +2,18 @@
 
 use std::process::ExitCode;
 
-use anyhow::{Context, Result};
+use anyhow::Result;
 use dlm_core::config::Config;
 use dlm_core::downloader::{Outcome, download};
 use dlm_core::probe::build_client;
+use dlm_core::state::AppState;
 use tokio::sync::mpsc;
 
 use crate::ui;
 
 pub async fn run() -> Result<ExitCode> {
     let config = Config::load()?;
-    let (path, mut state) = super::load_state()?;
+    let (path, state) = super::load_state()?;
     let ids = state.pending_ids();
     if ids.is_empty() {
         println!("Nothing to download");
@@ -23,10 +24,12 @@ pub async fn run() -> Result<ExitCode> {
     let mut failed = 0;
 
     for (n, id) in ids.iter().enumerate() {
-        let index = state
-            .index_of(*id)
-            .context("queue changed while starting")?;
-        let mut item = state.items[index].clone();
+        // Re-read: `dlm add`/`remove`/`clear` may have changed the queue meanwhile.
+        let (_, current) = super::load_state()?;
+        let Some(index) = current.index_of(*id) else {
+            continue; // removed while waiting its turn
+        };
+        let mut item = current.items[index].clone();
         let mut item_config = config.clone();
         if let Some(segments) = item.segment_count {
             item_config.segments = segments;
@@ -40,16 +43,13 @@ pub async fn run() -> Result<ExitCode> {
             &item_config,
             &events,
             cancel.clone(),
-            &mut |progress| {
-                state.items[index] = progress.clone();
-                state.save(&path)
-            },
+            // Save only this item, so other commands' changes survive.
+            &mut |progress| AppState::update_item(&path, progress).map(|_| ()),
         )
         .await;
         drop(events);
         bar.await?;
-        state.items[index] = item;
-        state.save(&path)?;
+        AppState::update_item(&path, &item)?;
 
         match result {
             Ok(Outcome::Completed(_)) => {}

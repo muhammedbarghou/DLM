@@ -20,13 +20,11 @@ pub fn run(args: DownloadArgs) -> Result<ExitCode> {
     Ok(ExitCode::SUCCESS)
 }
 
-/// `--output` made absolute, so `dlm start` finds it from any folder;
-/// otherwise the configured download folder.
+/// `--output`, or else the configured download folder, made absolute so
+/// `dlm start` finds it from any folder.
 pub fn resolve_output(output: Option<PathBuf>, default: &Path) -> PathBuf {
-    match output {
-        Some(dir) => std::path::absolute(&dir).unwrap_or(dir),
-        None => default.to_path_buf(),
-    }
+    let dir = output.unwrap_or_else(|| default.to_path_buf());
+    std::path::absolute(&dir).unwrap_or(dir)
 }
 
 #[cfg(test)]
@@ -42,5 +40,7 @@ mod tests {
             resolve_output(None, Path::new("/default")),
             PathBuf::from("/default")
         );
+        // A relative download_dir from the config is made absolute too.
+        assert!(resolve_output(None, Path::new("rel")).is_absolute());
     }
 }

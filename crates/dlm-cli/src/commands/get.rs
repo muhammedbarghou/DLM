@@ -41,10 +41,7 @@ pub async fn run(args: DownloadArgs) -> Result<ExitCode> {
 
     // `get` can't resume, so a partial file is useless: remove it on failure
     // or interrupt. (`dlm add` + `dlm start` keep partial files and resume.)
-    let part = item
-        .file_name
-        .as_ref()
-        .map(|n| item.output_dir.join(format!("{n}.part")));
+    let part = item.part_path();
     let remove_part = || {
         if let Some(part) = &part {
             let _ = std::fs::remove_file(part);

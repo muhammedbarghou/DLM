@@ -51,6 +51,19 @@ impl AppState {
         serde_json::from_str(&text).map_err(|e| fail(&e))
     }
 
+    /// Re-reads `path`, replaces the item with `item.id`, and saves. Changes
+    /// other `dlm` commands made meanwhile (add, remove, clear) are kept.
+    /// Returns `false`, and saves nothing, if the item was removed.
+    pub fn update_item(path: &Path, item: &DownloadItem) -> Result<bool> {
+        let mut state = AppState::load(path)?;
+        let Some(index) = state.index_of(item.id) else {
+            return Ok(false);
+        };
+        state.items[index] = item.clone();
+        state.save(path)?;
+        Ok(true)
+    }
+
     /// Writes to `<path>.tmp`, flushes it to disk, then renames it over `path`,
     /// so neither a crash nor a power cut leaves a half-written state file.
     pub fn save(&self, path: &Path) -> Result<()> {
@@ -172,12 +185,11 @@ impl DownloadItem {
         Some(self.output_dir.join(self.file_name.as_ref()?))
     }
 
-    /// Where the unfinished file is written.
+    /// Where the unfinished file is written: `<name>.<id>.part`. The ID keeps
+    /// two queued downloads with the same name from sharing one file.
     pub fn part_path(&self) -> Option<PathBuf> {
-        Some(
-            self.output_dir
-                .join(format!("{}.part", self.file_name.as_ref()?)),
-        )
+        let name = self.file_name.as_ref()?;
+        Some(self.output_dir.join(format!("{name}.{}.part", self.id)))
     }
 
     /// Deletes the finished file (if completed) or the `.part` file. A file
@@ -274,6 +286,50 @@ mod tests {
             err.to_string().contains(&path.display().to_string()),
             "{err}"
         );
+    }
+
+    #[test]
+    fn update_item_keeps_changes_made_by_others() {
+        let path = temp_file("update");
+        sample().save(&path).unwrap();
+        // Meanwhile another dlm command adds an item.
+        let mut other = AppState::load(&path).unwrap();
+        other
+            .add("https://x.test/b.iso", None, "/tmp".into(), None)
+            .unwrap();
+        other.save(&path).unwrap();
+
+        let mut progress = sample().items[0].clone();
+        progress.segments[0].downloaded = 90;
+        assert!(AppState::update_item(&path, &progress).unwrap());
+
+        let state = AppState::load(&path).unwrap();
+        assert_eq!(state.items.len(), 2);
+        assert_eq!(state.items[0].segments[0].downloaded, 90);
+        assert_eq!(state.next_id, 3);
+    }
+
+    #[test]
+    fn update_item_does_not_bring_back_removed_items() {
+        let path = temp_file("update-removed");
+        sample().save(&path).unwrap();
+        AppState::default().save(&path).unwrap();
+        assert!(!AppState::update_item(&path, &sample().items[0]).unwrap());
+        assert!(AppState::load(&path).unwrap().items.is_empty());
+    }
+
+    #[test]
+    fn part_path_is_unique_per_item() {
+        let mut a = DownloadItem::new(
+            1,
+            "https://x.test/a.iso".into(),
+            Some("a.iso".into()),
+            "/d".into(),
+        );
+        let b = DownloadItem { id: 2, ..a.clone() };
+        assert_ne!(a.part_path(), b.part_path());
+        a.file_name = None;
+        assert_eq!(a.part_path(), None);
     }
 
     #[test]

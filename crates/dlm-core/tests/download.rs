@@ -247,3 +247,24 @@ async fn cancel_during_probe_returns_paused_without_files() {
     assert_eq!(item.status, DownloadStatus::Paused);
     assert!(files_in(&dir).is_empty());
 }
+
+#[tokio::test]
+async fn same_name_items_do_not_share_part_file() {
+    let server = MockServer::start().await;
+    Mock::given(method("GET"))
+        .respond_with(ResponseTemplate::new(200).set_body_bytes(body(10)))
+        .mount(&server)
+        .await;
+    let dir = temp_dir("same-name");
+    // Item 1 was paused earlier and still has its partial file.
+    let mut paused = DownloadItem::new(1, format!("{}/a.bin", server.uri()), None, dir.clone());
+    paused.file_name = Some("a.bin".into());
+    let paused_part = paused.part_path().unwrap();
+    std::fs::write(&paused_part, b"item 1 progress").unwrap();
+
+    let mut item = DownloadItem::new(2, format!("{}/a.bin", server.uri()), None, dir.clone());
+    run(&mut item).await.0.unwrap();
+
+    assert_eq!(std::fs::read(&paused_part).unwrap(), b"item 1 progress");
+    assert_eq!(std::fs::read(dir.join("a.bin")).unwrap(), body(10));
+}
