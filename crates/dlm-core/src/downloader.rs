@@ -22,6 +22,9 @@ use crate::probe::{RemoteInfo, check_status, file_name_from_url, probe, validate
 use crate::progress::ProgressEvent;
 use crate::state::{DownloadItem, DownloadStatus, Segment};
 
+/// Wait before retry number n is n × this.
+const RETRY_DELAY: Duration = Duration::from_millis(500);
+
 /// How often progress is reported and saved.
 const TICK: Duration = Duration::from_millis(500);
 
@@ -155,7 +158,7 @@ pub async fn download(
 async fn run(
     client: &Client,
     item: &mut DownloadItem,
-    _config: &Config,
+    config: &Config,
     events: &UnboundedSender<ProgressEvent>,
     mut cancel: watch::Receiver<bool>,
     checkpoint: &mut (dyn FnMut(&DownloadItem) -> Result<()> + Send),
@@ -205,14 +208,16 @@ async fn run(
     item.error_message = None;
     if decision != ResumeDecision::Resume {
         // Unknown or zero size: no segments, one plain stream.
+        // Parallel parts only when the server can serve ranges; otherwise
+        // one part (known size) or a plain stream (unknown size).
+        let count = if item.supports_ranges {
+            config.segments
+        } else {
+            1
+        };
         item.segments = match info.total_size {
-            Some(total) if total > 0 => vec![Segment {
-                index: 0,
-                start: 0,
-                end: total - 1,
-                downloaded: 0,
-            }],
-            _ => Vec::new(),
+            Some(total) => split_segments(total, count, config.min_segment_size),
+            None => Vec::new(),
         };
         File::create(&part).await?;
     }
@@ -221,7 +226,7 @@ async fn run(
         total: item.total_size,
     });
 
-    let (counters, mut tasks) = start_tasks(client, &url, item, &part);
+    let (counters, mut tasks) = start_tasks(client, &url, item, &part, config.retries);
     let sync = |item: &mut DownloadItem| {
         for (segment, counter) in item.segments.iter_mut().zip(&counters) {
             segment.downloaded = counter.load(Ordering::Relaxed);
@@ -240,9 +245,18 @@ async fn run(
             joined = tasks.join_next() => match joined {
                 None => break,
                 Some(Ok(Ok(()))) => {}
-                Some(Ok(Err(e))) => return Err(stop(&mut tasks, e).await),
+                Some(Ok(Err(e))) => {
+                    let e = stop(&mut tasks, e).await;
+                    // Keep the progress so a later `start` can resume.
+                    sync(item);
+                    let _ = sync_to_disk(&part).await;
+                    return Err(e);
+                }
                 Some(Err(join_error)) => {
-                    return Err(stop(&mut tasks, Error::Io(join_error.into())).await);
+                    let e = stop(&mut tasks, Error::Io(join_error.into())).await;
+                    sync(item);
+                    let _ = sync_to_disk(&part).await;
+                    return Err(e);
                 }
             },
             _ = ticker.tick() => {
@@ -297,49 +311,101 @@ fn start_tasks(
     url: &Url,
     item: &DownloadItem,
     part: &Path,
+    retries: u8,
 ) -> (Vec<Arc<AtomicU64>>, JoinSet<Result<()>>) {
     let mut tasks = JoinSet::new();
-    // If-Range needs a strong validator: a strong ETag, else Last-Modified.
-    let if_range = item
-        .etag
-        .clone()
-        .filter(|e| !e.starts_with("W/"))
-        .or_else(|| item.last_modified.clone());
+    let job = Job {
+        client: client.clone(),
+        url: url.clone(),
+        // If-Range needs a strong validator: a strong ETag, else Last-Modified.
+        if_range: item
+            .etag
+            .clone()
+            .filter(|e| !e.starts_with("W/"))
+            .or_else(|| item.last_modified.clone()),
+        part: part.to_path_buf(),
+        can_range: item.supports_ranges,
+        retries,
+    };
     if item.segments.is_empty() {
         let counter = Arc::new(AtomicU64::new(0));
-        tasks.spawn(fetch(
-            client.clone(),
-            url.clone(),
-            None,
-            None,
-            part.to_path_buf(),
-            0,
-            counter.clone(),
-        ));
+        tasks.spawn(job.run(0, None, true, counter.clone()));
         return (vec![counter], tasks);
     }
-    let single_fresh = item.segments.len() == 1 && item.segments[0].downloaded == 0;
+    let whole_file = item.segments.len() == 1;
     let mut counters = Vec::new();
     for segment in &item.segments {
         let counter = Arc::new(AtomicU64::new(segment.downloaded));
         counters.push(counter.clone());
-        if segment.is_done() {
-            continue;
+        if !segment.is_done() {
+            let job = job.clone();
+            tasks.spawn(job.run(segment.start, Some(segment.end), whole_file, counter));
         }
-        let offset = segment.start + segment.downloaded;
-        // A whole file from byte 0 needs no Range header.
-        let range = (!single_fresh).then_some((offset, segment.end));
-        tasks.spawn(fetch(
-            client.clone(),
-            url.clone(),
-            range,
-            if_range.clone(),
-            part.to_path_buf(),
-            offset,
-            counter,
-        ));
     }
     (counters, tasks)
+}
+
+/// What every segment task of one download shares.
+#[derive(Clone)]
+struct Job {
+    client: Client,
+    url: Url,
+    if_range: Option<String>,
+    part: PathBuf,
+    can_range: bool,
+    retries: u8,
+}
+
+impl Job {
+    /// Downloads bytes `start..=end` (to the end of the body when `end` is
+    /// `None`), retrying up to `retries` times. Each attempt continues from
+    /// `counter`, the bytes this segment has written so far.
+    async fn run(
+        self,
+        start: u64,
+        end: Option<u64>,
+        whole_file: bool,
+        counter: Arc<AtomicU64>,
+    ) -> Result<()> {
+        let mut attempt: u8 = 0;
+        loop {
+            let done = counter.load(Ordering::Relaxed);
+            let offset = start + done;
+            // A whole file from byte 0 needs no Range header.
+            let range = match end {
+                Some(end) if !(whole_file && done == 0) => Some((offset, end)),
+                _ => None,
+            };
+            let result = fetch(
+                self.client.clone(),
+                self.url.clone(),
+                range,
+                self.if_range.clone(),
+                self.part.clone(),
+                offset,
+                counter.clone(),
+            )
+            .await;
+            let error = match result {
+                Ok(()) => return Ok(()),
+                Err(e) => e,
+            };
+            // Bytes already written can only be continued with a range request.
+            let can_continue =
+                counter.load(Ordering::Relaxed) == 0 || (end.is_some() && self.can_range);
+            if attempt >= self.retries || !can_continue || !is_retryable(&error) {
+                return Err(error);
+            }
+            attempt += 1;
+            tokio::time::sleep(RETRY_DELAY * u32::from(attempt)).await;
+        }
+    }
+}
+
+/// Network trouble and server errors may pass; client errors and a server
+/// that ignores ranges won't.
+fn is_retryable(error: &Error) -> bool {
+    !matches!(error, Error::RangeIgnored | Error::Status(400..=499))
 }
 
 /// Aborts the remaining tasks, waits for them to stop, and returns `error`.
