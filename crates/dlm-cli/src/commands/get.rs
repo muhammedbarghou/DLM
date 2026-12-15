@@ -13,7 +13,7 @@ use crate::DownloadArgs;
 use crate::ui;
 
 pub async fn run(args: DownloadArgs) -> Result<ExitCode> {
-    let mut config = Config::default();
+    let mut config = Config::load()?;
     if let Some(segments) = args.segments {
         config.segments = segments;
     }
