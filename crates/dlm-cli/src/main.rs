@@ -77,6 +77,7 @@ fn main() {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use clap::error::ErrorKind;
     use clap::{CommandFactory, Parser};
 
     #[test]
@@ -120,19 +121,39 @@ mod tests {
         );
     }
 
+    /// Parses `args` and returns the error, failing the test if parsing succeeds.
+    fn parse_error(args: &[&str]) -> clap::Error {
+        match Cli::try_parse_from(args) {
+            Ok(_) => panic!("expected {args:?} to be rejected"),
+            Err(err) => err,
+        }
+    }
+
     #[test]
     fn rejects_segments_out_of_range() {
-        assert!(
-            Cli::try_parse_from(["dlm", "add", "https://x.test/a", "--segments", "0"]).is_err()
-        );
-        assert!(
-            Cli::try_parse_from(["dlm", "add", "https://x.test/a", "--segments", "50"]).is_err()
-        );
+        for bad in ["0", "17", "50"] {
+            let err = parse_error(&["dlm", "add", "https://x.test/a", "--segments", bad]);
+            // ValueValidation (not UnknownArgument) proves the range check fired.
+            assert_eq!(err.kind(), ErrorKind::ValueValidation, "--segments {bad}");
+            assert_eq!(err.exit_code(), 2);
+        }
     }
 
     #[test]
     fn rejects_non_numeric_id() {
-        assert!(Cli::try_parse_from(["dlm", "remove", "abc"]).is_err());
+        let err = parse_error(&["dlm", "remove", "abc"]);
+        assert_eq!(err.kind(), ErrorKind::ValueValidation);
+        assert_eq!(err.exit_code(), 2);
+    }
+
+    #[test]
+    fn no_subcommand_shows_help() {
+        let err = parse_error(&["dlm"]);
+        assert_eq!(
+            err.kind(),
+            ErrorKind::DisplayHelpOnMissingArgumentOrSubcommand
+        );
+        assert_eq!(err.exit_code(), 2);
     }
 
     #[test]
