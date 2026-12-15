@@ -15,6 +15,9 @@ pub enum Error {
     Config(String),
     #[error("state file problem: {0}")]
     State(String),
+    /// Another dlm process is using something this one needs.
+    #[error("{0}")]
+    Busy(String),
     #[error("no download with ID {0}")]
     NotFound(u32),
     #[error("server ignored the byte range request")]

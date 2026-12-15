@@ -2,18 +2,22 @@
 
 use std::process::ExitCode;
 
-use anyhow::Result;
+use anyhow::{Context, Result};
 use dlm_core::config::Config;
 use dlm_core::downloader::{Outcome, download};
 use dlm_core::probe::build_client;
-use dlm_core::state::AppState;
+use dlm_core::state::{AppState, try_lock};
 use tokio::sync::mpsc;
 
 use crate::ui;
 
 pub async fn run() -> Result<ExitCode> {
     let config = Config::load()?;
-    let (path, state) = super::load_state()?;
+    let path = super::state_file()?;
+    // Held until this function returns; the OS releases it if dlm dies.
+    let _running = try_lock(&super::start_lock_path(&path))?
+        .context("another `dlm start` is already running")?;
+    let state = AppState::load(&path)?;
     let ids = state.pending_ids();
     if ids.is_empty() {
         println!("Nothing to download");

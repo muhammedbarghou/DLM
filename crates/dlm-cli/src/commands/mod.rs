@@ -6,18 +6,28 @@ pub mod list;
 pub mod remove;
 pub mod start;
 
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 
 use anyhow::{Context, Result};
 use dlm_core::probe::sanitize_file_name;
 use dlm_core::state::{AppState, state_path};
 use tokio::sync::watch;
 
+/// Where the state file lives.
+pub fn state_file() -> Result<PathBuf> {
+    state_path().context("could not find your home folder")
+}
+
 /// The state file's path and its contents (empty if it doesn't exist yet).
 pub fn load_state() -> Result<(PathBuf, AppState)> {
-    let path = state_path().context("could not find your home folder")?;
+    let path = state_file()?;
     let state = AppState::load(&path)?;
     Ok((path, state))
+}
+
+/// Held by `dlm start` for its whole run, so only one downloads at a time.
+pub fn start_lock_path(state_file: &Path) -> PathBuf {
+    state_file.with_file_name("dlm.lock")
 }
 
 /// `--name`, made safe; an error if nothing usable is left.
