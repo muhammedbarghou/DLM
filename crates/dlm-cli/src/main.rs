@@ -1,4 +1,8 @@
+mod commands;
+mod ui;
+
 use std::path::PathBuf;
+use std::process::ExitCode;
 
 use clap::{Args, Parser, Subcommand};
 
@@ -59,19 +63,26 @@ struct DownloadArgs {
     segments: Option<u8>,
 }
 
-fn main() {
+#[tokio::main]
+async fn main() -> ExitCode {
     let cli = Cli::parse();
-    let name = match cli.command {
-        Command::Add(_) => "add",
-        Command::List => "list",
-        Command::Start => "start",
-        Command::Remove { .. } => "remove",
-        Command::Clear => "clear",
-        Command::Get(_) => "get",
-        Command::Config { .. } => "config",
+    let result = match cli.command {
+        Command::Get(args) => commands::get::run(args).await,
+        Command::Add(_) => not_yet("add"),
+        Command::List => not_yet("list"),
+        Command::Start => not_yet("start"),
+        Command::Remove { .. } => not_yet("remove"),
+        Command::Clear => not_yet("clear"),
+        Command::Config { .. } => not_yet("config"),
     };
-    eprintln!("dlm {name}: not implemented yet");
-    std::process::exit(1);
+    result.unwrap_or_else(|e| {
+        eprintln!("error: {e:#}");
+        ExitCode::FAILURE
+    })
+}
+
+fn not_yet(name: &str) -> anyhow::Result<ExitCode> {
+    anyhow::bail!("dlm {name}: not implemented yet")
 }
 
 #[cfg(test)]
