@@ -33,6 +33,33 @@ pub enum Outcome {
     Paused,
 }
 
+/// Plans the byte ranges for a fresh download of `size` bytes: `count` equal
+/// parts (the last takes the remainder) when the file is at least twice
+/// `min_segment_size`, otherwise one part. Never more parts than bytes.
+pub fn split_segments(size: u64, count: u8, min_segment_size: u64) -> Vec<Segment> {
+    if size == 0 {
+        return Vec::new();
+    }
+    let count = if size >= min_segment_size.saturating_mul(2) {
+        u64::from(count).clamp(1, size.max(1))
+    } else {
+        1
+    };
+    let part = size / count;
+    (0..count)
+        .map(|i| Segment {
+            index: i as u8,
+            start: i * part,
+            end: if i == count - 1 {
+                size - 1
+            } else {
+                (i + 1) * part - 1
+            },
+            downloaded: 0,
+        })
+        .collect()
+}
+
 /// What to do with a download that may have saved progress.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum ResumeDecision {
@@ -437,6 +464,46 @@ mod tests {
 
     fn is_restart(decision: ResumeDecision) -> bool {
         matches!(decision, ResumeDecision::Restart(_))
+    }
+
+    fn ranges(segments: &[Segment]) -> Vec<(u64, u64)> {
+        segments.iter().map(|s| (s.start, s.end)).collect()
+    }
+
+    #[test]
+    fn split_even() {
+        let segments = split_segments(400, 4, 1);
+        assert_eq!(
+            ranges(&segments),
+            [(0, 99), (100, 199), (200, 299), (300, 399)]
+        );
+        assert_eq!(
+            segments.iter().map(|s| s.index).collect::<Vec<_>>(),
+            [0, 1, 2, 3]
+        );
+        assert!(segments.iter().all(|s| s.downloaded == 0));
+    }
+
+    #[test]
+    fn split_last_takes_remainder() {
+        assert_eq!(ranges(&split_segments(10, 3, 1)), [(0, 2), (3, 5), (6, 9)]);
+    }
+
+    #[test]
+    fn split_small_file_is_one_segment() {
+        assert_eq!(ranges(&split_segments(1999, 4, 1000)), [(0, 1998)]);
+        assert_eq!(split_segments(2000, 4, 1000).len(), 4);
+    }
+
+    #[test]
+    fn split_one_requested() {
+        assert_eq!(ranges(&split_segments(10_000_000, 1, 1)), [(0, 9_999_999)]);
+    }
+
+    #[test]
+    fn split_never_makes_empty_segments() {
+        assert_eq!(ranges(&split_segments(3, 16, 1)), [(0, 0), (1, 1), (2, 2)]);
+        assert!(split_segments(0, 4, 1).is_empty());
     }
 
     #[test]
