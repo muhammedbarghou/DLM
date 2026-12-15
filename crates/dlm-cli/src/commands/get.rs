@@ -2,10 +2,10 @@
 
 use std::process::ExitCode;
 
-use anyhow::{Context, Result};
+use anyhow::Result;
 use dlm_core::config::Config;
 use dlm_core::downloader::{Outcome, download};
-use dlm_core::probe::{build_client, sanitize_file_name, validate_url};
+use dlm_core::probe::{build_client, validate_url};
 use dlm_core::state::DownloadItem;
 use tokio::sync::{mpsc, watch};
 
@@ -18,10 +18,7 @@ pub async fn run(args: DownloadArgs) -> Result<ExitCode> {
         config.segments = segments;
     }
     validate_url(&args.url)?;
-    let name = args
-        .name
-        .map(|n| sanitize_file_name(&n).with_context(|| format!("invalid file name '{n}'")))
-        .transpose()?;
+    let name = super::checked_name(args.name)?;
     let output = args.output.unwrap_or_else(|| config.download_dir.clone());
     let mut item = DownloadItem::new(0, args.url, name, output);
 
