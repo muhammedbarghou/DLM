@@ -1,8 +1,74 @@
 //! Inspect a URL: size, range support, ETag, file name.
 
+use std::time::Duration;
+
+use reqwest::header::{
+    ACCEPT_RANGES, CONTENT_DISPOSITION, CONTENT_LENGTH, ETAG, HeaderMap, LAST_MODIFIED,
+};
+use reqwest::{Client, Response};
 use url::Url;
 
+use crate::config::Config;
 use crate::error::{Error, Result};
+
+/// What the server says about a file before we download it.
+#[derive(Debug, Clone, PartialEq)]
+pub struct RemoteInfo {
+    pub total_size: Option<u64>,
+    pub supports_ranges: bool,
+    pub etag: Option<String>,
+    pub last_modified: Option<String>,
+    /// From `Content-Disposition`, already sanitized.
+    pub file_name: Option<String>,
+}
+
+/// HTTP client with dlm's user agent and timeouts. reqwest follows at most
+/// 10 redirects and verifies certificates against the system's trusted roots.
+pub fn build_client(config: &Config) -> Result<Client> {
+    let timeout = Duration::from_secs(config.timeout_secs);
+    // No total timeout: it would cut off long downloads. These catch stalls.
+    Ok(Client::builder()
+        .user_agent(&config.user_agent)
+        .connect_timeout(timeout)
+        .read_timeout(timeout)
+        .build()?)
+}
+
+/// Asks the server about `url` with HEAD, or with GET (body not read) when
+/// HEAD fails or is refused.
+pub async fn probe(client: &Client, url: &Url) -> Result<RemoteInfo> {
+    let response = match client.head(url.clone()).send().await {
+        Ok(r) if r.status().is_success() => r,
+        _ => client.get(url.clone()).send().await?,
+    };
+    let response = check_status(response)?;
+    Ok(remote_info(response.headers()))
+}
+
+pub(crate) fn check_status(response: Response) -> Result<Response> {
+    let status = response.status();
+    if status.is_success() {
+        Ok(response)
+    } else {
+        Err(Error::Status(status.as_u16()))
+    }
+}
+
+fn remote_info(headers: &HeaderMap) -> RemoteInfo {
+    let text = |name| {
+        headers
+            .get(name)
+            .and_then(|v| v.to_str().ok())
+            .map(str::to_string)
+    };
+    RemoteInfo {
+        total_size: text(CONTENT_LENGTH).and_then(|v| v.parse().ok()),
+        supports_ranges: text(ACCEPT_RANGES).is_some_and(|v| v.eq_ignore_ascii_case("bytes")),
+        etag: text(ETAG),
+        last_modified: text(LAST_MODIFIED),
+        file_name: text(CONTENT_DISPOSITION).and_then(|v| file_name_from_content_disposition(&v)),
+    }
+}
 
 /// Parses `s` and accepts only http and https URLs.
 pub fn validate_url(s: &str) -> Result<Url> {
