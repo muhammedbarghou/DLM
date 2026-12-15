@@ -36,6 +36,23 @@ pub enum Outcome {
     Paused,
 }
 
+/// Fails early if `dir`'s disk has less than `needed` bytes free. If the free
+/// space can't be read (unusual filesystems), the download goes ahead.
+fn check_space(dir: &Path, needed: u64) -> Result<()> {
+    match fs4::available_space(dir) {
+        Ok(free) => space_error(dir, needed, free).map_or(Ok(()), Err),
+        Err(_) => Ok(()),
+    }
+}
+
+fn space_error(dir: &Path, needed: u64, free: u64) -> Option<Error> {
+    (free < needed).then(|| Error::NoSpace {
+        dir: dir.to_path_buf(),
+        needed,
+        free,
+    })
+}
+
 /// Plans the byte ranges for a fresh download of `size` bytes: `count` equal
 /// parts (the last takes the remainder) when the file is at least twice
 /// `min_segment_size`, otherwise one part. Never more parts than bytes.
@@ -220,6 +237,9 @@ async fn run(
             None => Vec::new(),
         };
         File::create(&part).await?;
+    }
+    if let Some(total) = item.total_size {
+        check_space(&item.output_dir, total.saturating_sub(item.downloaded()))?;
     }
     let _ = events.send(ProgressEvent::Started {
         file_name: name.clone(),
@@ -620,6 +640,19 @@ mod tests {
 
     fn ranges(segments: &[Segment]) -> Vec<(u64, u64)> {
         segments.iter().map(|s| (s.start, s.end)).collect()
+    }
+
+    #[test]
+    fn space_error_only_when_short() {
+        let dir = Path::new("/data");
+        assert!(space_error(dir, 100, 100).is_none());
+        assert!(space_error(dir, 100, 5_000).is_none());
+        let error = space_error(dir, 6_120_328_396, 1024 * 1024).unwrap();
+        assert_eq!(
+            error.to_string(),
+            "not enough disk space in /data: need 5.7 GiB, only 1.0 MiB free \
+             (free up space or choose another --output folder)"
+        );
     }
 
     #[test]

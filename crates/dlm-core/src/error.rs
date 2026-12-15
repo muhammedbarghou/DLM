@@ -21,11 +21,25 @@ pub enum Error {
     /// Another dlm process is using something this one needs.
     #[error("{0}")]
     Busy(String),
+    #[error(
+        "not enough disk space in {}: need {}, only {} free \
+         (free up space or choose another --output folder)",
+        dir.display(),
+        human_bytes(*needed),
+        human_bytes(*free)
+    )]
+    NoSpace {
+        dir: std::path::PathBuf,
+        needed: u64,
+        free: u64,
+    },
     #[error("no download with ID {0}")]
     NotFound(u32),
     #[error("server ignored the byte range request")]
     RangeIgnored,
 }
+
+use crate::progress::human_bytes;
 
 pub type Result<T> = std::result::Result<T, Error>;
 

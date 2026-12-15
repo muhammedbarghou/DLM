@@ -121,6 +121,7 @@ Command-line options override the config file. An unknown key or a value out of 
 - HTTPS certificates are checked against your system's trusted certificates. This is never turned off.
 - File names from URLs and servers are cleaned up, so a server can't write outside the download folder.
 - `dlm` never runs downloaded files.
+- Before writing, `dlm` checks the disk has room for the rest of the file, and stops with a clear message if it doesn't.
 
 ## Development
 
