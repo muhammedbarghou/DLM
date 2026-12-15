@@ -3,8 +3,9 @@
 use std::path::{Path, PathBuf};
 use std::process::ExitCode;
 
-use anyhow::{Context, Result};
+use anyhow::Result;
 use dlm_core::config::Config;
+use dlm_core::state::AppState;
 
 use crate::DownloadArgs;
 
@@ -12,11 +13,16 @@ pub fn run(args: DownloadArgs) -> Result<ExitCode> {
     let config = Config::load()?;
     let name = super::checked_name(args.name)?;
     let output = resolve_output(args.output, &config.download_dir);
-    let (path, mut state) = super::load_state()?;
-    let id = state.add(&args.url, name, output, args.segments)?;
-    state.save(&path)?;
-    let index = state.index_of(id).context("the new download vanished")?;
-    println!("Added #{id}  {}", state.items[index].display_name());
+    let (id, shown) = AppState::modify(&super::state_file()?, |state| {
+        let id = state.add(&args.url, name, output, args.segments)?;
+        let shown = state
+            .items
+            .last()
+            .map(|i| i.display_name())
+            .unwrap_or_default();
+        Ok((id, shown))
+    })?;
+    println!("Added #{id}  {shown}");
     Ok(ExitCode::SUCCESS)
 }
 

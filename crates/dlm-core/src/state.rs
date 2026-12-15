@@ -51,17 +51,42 @@ impl AppState {
         serde_json::from_str(&text).map_err(|e| fail(&e))
     }
 
-    /// Re-reads `path`, replaces the item with `item.id`, and saves. Changes
-    /// other `dlm` commands made meanwhile (add, remove, clear) are kept.
-    /// Returns `false`, and saves nothing, if the item was removed.
-    pub fn update_item(path: &Path, item: &DownloadItem) -> Result<bool> {
+    /// Loads `path`, applies `change`, and saves, while holding `state.lock`
+    /// next to it, so commands running at the same time never lose each
+    /// other's changes. Nothing is saved if `change` fails.
+    pub fn modify<T>(path: &Path, change: impl FnOnce(&mut AppState) -> Result<T>) -> Result<T> {
+        let lock_path = path.with_extension("lock");
+        let lock = open_lock_file(&lock_path)?;
+        // Released when `lock` is dropped, or if dlm dies.
+        lock.lock().map_err(|e| lock_error(&lock_path, e))?;
         let mut state = AppState::load(path)?;
-        let Some(index) = state.index_of(item.id) else {
-            return Ok(false);
-        };
-        state.items[index] = item.clone();
+        let out = change(&mut state)?;
         state.save(path)?;
-        Ok(true)
+        Ok(out)
+    }
+
+    /// Marks item `id` as `Downloading` in the saved state and returns it, or
+    /// `None` if it was removed. `dlm start` calls this before downloading,
+    /// so `dlm remove` sees the item is busy from the very first moment.
+    pub fn claim(path: &Path, id: u32) -> Result<Option<DownloadItem>> {
+        Self::modify(path, |state| {
+            Ok(state.index_of(id).map(|index| {
+                state.items[index].status = DownloadStatus::Downloading;
+                state.items[index].clone()
+            }))
+        })
+    }
+
+    /// Replaces the saved item with `item.id`, keeping every other change.
+    /// Returns `false` if the item was removed meanwhile.
+    pub fn update_item(path: &Path, item: &DownloadItem) -> Result<bool> {
+        Self::modify(path, |state| match state.index_of(item.id) {
+            Some(index) => {
+                state.items[index] = item.clone();
+                Ok(true)
+            }
+            None => Ok(false),
+        })
     }
 
     /// Writes to `<path>.tmp`, flushes it to disk, then renames it over `path`,
@@ -87,6 +112,36 @@ impl AppState {
         // Make the rename itself durable.
         std::fs::File::open(dir)?.sync_all()
     }
+}
+
+/// Takes an exclusive lock on `path` without waiting. `None` if another
+/// process holds it. The lock lasts as long as the returned file is open.
+pub fn try_lock(path: &Path) -> Result<Option<std::fs::File>> {
+    let file = open_lock_file(path)?;
+    match file.try_lock() {
+        Ok(()) => Ok(Some(file)),
+        Err(std::fs::TryLockError::WouldBlock) => Ok(None),
+        Err(std::fs::TryLockError::Error(e)) => Err(lock_error(path, e)),
+    }
+}
+
+fn open_lock_file(path: &Path) -> Result<std::fs::File> {
+    if let Some(dir) = path.parent().filter(|d| !d.as_os_str().is_empty()) {
+        std::fs::create_dir_all(dir).map_err(|e| lock_error(path, e))?;
+    }
+    std::fs::OpenOptions::new()
+        .create(true)
+        .truncate(false)
+        .write(true)
+        .open(path)
+        .map_err(|e| lock_error(path, e))
+}
+
+fn lock_error(path: &Path, error: std::io::Error) -> Error {
+    Error::State(format!(
+        "{}: {error} (check that the folder exists and you can write to it)",
+        path.display()
+    ))
 }
 
 /// `<XDG data dir>/dlm/state.json`, usually `~/.local/share/dlm/state.json`.
@@ -330,6 +385,67 @@ mod tests {
         assert_ne!(a.part_path(), b.part_path());
         a.file_name = None;
         assert_eq!(a.part_path(), None);
+    }
+
+    #[test]
+    fn modify_keeps_concurrent_changes() {
+        let path = temp_file("concurrent");
+        AppState::default().save(&path).unwrap();
+        let threads: Vec<_> = (0..8)
+            .map(|n| {
+                let path = path.clone();
+                std::thread::spawn(move || {
+                    AppState::modify(&path, |state| {
+                        let id =
+                            state.add(&format!("https://x.test/{n}"), None, "/tmp".into(), None)?;
+                        // Widen the window between load and save.
+                        std::thread::sleep(std::time::Duration::from_millis(5));
+                        Ok(id)
+                    })
+                    .unwrap()
+                })
+            })
+            .collect();
+        let mut ids: Vec<u32> = threads.into_iter().map(|t| t.join().unwrap()).collect();
+        ids.sort_unstable();
+        assert_eq!(ids, (1..=8).collect::<Vec<_>>());
+        assert_eq!(AppState::load(&path).unwrap().items.len(), 8);
+    }
+
+    #[test]
+    fn claim_marks_downloading_on_disk() {
+        let path = temp_file("claim");
+        sample().save(&path).unwrap();
+        let item = AppState::claim(&path, 1).unwrap().unwrap();
+        assert_eq!(item.status, DownloadStatus::Downloading);
+        assert_eq!(
+            AppState::load(&path).unwrap().items[0].status,
+            DownloadStatus::Downloading
+        );
+        assert!(AppState::claim(&path, 99).unwrap().is_none());
+    }
+
+    #[test]
+    fn lock_error_names_the_file() {
+        let blocker = temp_file("lock-blocker");
+        std::fs::create_dir_all(blocker.parent().unwrap()).unwrap();
+        std::fs::write(&blocker, "a file, not a folder").unwrap();
+        let path = blocker.join("dlm.lock");
+        let err = try_lock(&path).unwrap_err();
+        assert!(
+            err.to_string().contains(&path.display().to_string()),
+            "{err}"
+        );
+    }
+
+    #[test]
+    fn try_lock_is_exclusive() {
+        let path = temp_file("lock").with_file_name("dlm.lock");
+        let first = try_lock(&path).unwrap();
+        assert!(first.is_some());
+        assert!(try_lock(&path).unwrap().is_none());
+        drop(first);
+        assert!(try_lock(&path).unwrap().is_some());
     }
 
     #[test]

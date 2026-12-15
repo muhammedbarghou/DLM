@@ -36,6 +36,23 @@ pub enum Outcome {
     Paused,
 }
 
+/// Fails early if `dir`'s disk has less than `needed` bytes free. If the free
+/// space can't be read (unusual filesystems), the download goes ahead.
+fn check_space(dir: &Path, needed: u64) -> Result<()> {
+    match fs4::available_space(dir) {
+        Ok(free) => space_error(dir, needed, free).map_or(Ok(()), Err),
+        Err(_) => Ok(()),
+    }
+}
+
+fn space_error(dir: &Path, needed: u64, free: u64) -> Option<Error> {
+    (free < needed).then(|| Error::NoSpace {
+        dir: dir.to_path_buf(),
+        needed,
+        free,
+    })
+}
+
 /// Plans the byte ranges for a fresh download of `size` bytes: `count` equal
 /// parts (the last takes the remainder) when the file is at least twice
 /// `min_segment_size`, otherwise one part. Never more parts than bytes.
@@ -221,6 +238,9 @@ async fn run(
         };
         File::create(&part).await?;
     }
+    if let Some(total) = item.total_size {
+        check_space(&item.output_dir, total.saturating_sub(item.downloaded()))?;
+    }
     let _ = events.send(ProgressEvent::Started {
         file_name: name.clone(),
         total: item.total_size,
@@ -229,6 +249,8 @@ async fn run(
     let (counters, mut pool) = start_tasks(client, &url, item, &part, config.retries);
     // Parts the server turned away as busy (429/503), waiting for a free slot.
     let mut waiting: Vec<usize> = Vec::new();
+    // Connections freed while no part was waiting for one.
+    let mut free_slots = 0usize;
     let mut busy_retries = vec![0u8; pool.parts.len()];
     let sync = |item: &mut DownloadItem| {
         for (segment, counter) in item.segments.iter_mut().zip(&counters) {
@@ -249,9 +271,15 @@ async fn run(
                 None => break,
                 Some(Ok((_, Ok(())))) => {
                     // A connection is free: give it to a part that was turned away.
-                    if let Some(i) = waiting.pop() {
-                        pool.spawn(i, Duration::ZERO);
+                    match waiting.pop() {
+                        Some(i) => pool.spawn(i, Duration::ZERO),
+                        None => free_slots += 1,
                     }
+                }
+                // Busy, but a connection freed up since: take it now.
+                Some(Ok((i, Err(e)))) if is_busy(&e) && free_slots > 0 => {
+                    free_slots -= 1;
+                    pool.spawn(i, Duration::ZERO);
                 }
                 // Busy while other parts run: the server limits connections.
                 // Wait for one of them to finish instead of failing.
@@ -612,6 +640,19 @@ mod tests {
 
     fn ranges(segments: &[Segment]) -> Vec<(u64, u64)> {
         segments.iter().map(|s| (s.start, s.end)).collect()
+    }
+
+    #[test]
+    fn space_error_only_when_short() {
+        let dir = Path::new("/data");
+        assert!(space_error(dir, 100, 100).is_none());
+        assert!(space_error(dir, 100, 5_000).is_none());
+        let error = space_error(dir, 6_120_328_396, 1024 * 1024).unwrap();
+        assert_eq!(
+            error.to_string(),
+            "not enough disk space in /data: need 5.7 GiB, only 1.0 MiB free \
+             (free up space or choose another --output folder)"
+        );
     }
 
     #[test]

@@ -2,18 +2,22 @@
 
 use std::process::ExitCode;
 
-use anyhow::Result;
+use anyhow::{Context, Result};
 use dlm_core::config::Config;
 use dlm_core::downloader::{Outcome, download};
 use dlm_core::probe::build_client;
-use dlm_core::state::AppState;
+use dlm_core::state::{AppState, try_lock};
 use tokio::sync::mpsc;
 
 use crate::ui;
 
 pub async fn run() -> Result<ExitCode> {
     let config = Config::load()?;
-    let (path, state) = super::load_state()?;
+    let path = super::state_file()?;
+    // Held until this function returns; the OS releases it if dlm dies.
+    let _running = try_lock(&super::start_lock_path(&path))?
+        .context("another `dlm start` is already running")?;
+    let state = AppState::load(&path)?;
     let ids = state.pending_ids();
     if ids.is_empty() {
         println!("Nothing to download");
@@ -24,12 +28,11 @@ pub async fn run() -> Result<ExitCode> {
     let mut failed = 0;
 
     for (n, id) in ids.iter().enumerate() {
-        // Re-read: `dlm add`/`remove`/`clear` may have changed the queue meanwhile.
-        let (_, current) = super::load_state()?;
-        let Some(index) = current.index_of(*id) else {
-            continue; // removed while waiting its turn
+        // Mark it Downloading on disk first, so `dlm remove` refuses it from
+        // now on. `None`: it was removed while waiting its turn.
+        let Some(mut item) = AppState::claim(&path, *id)? else {
+            continue;
         };
-        let mut item = current.items[index].clone();
         let mut item_config = config.clone();
         if let Some(segments) = item.segment_count {
             item_config.segments = segments;
@@ -66,7 +69,7 @@ pub async fn run() -> Result<ExitCode> {
 
     if failed > 0 {
         eprintln!(
-            "{failed} of {} downloads failed. See `dlm list`.",
+            "{failed} of {} downloads failed. Run `dlm start` to retry, or `dlm remove <id>` to drop one.",
             ids.len()
         );
         return Ok(ExitCode::FAILURE);

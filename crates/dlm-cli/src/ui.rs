@@ -1,24 +1,10 @@
 //! Terminal output: progress bars and readable sizes.
 
 use dlm_core::progress::ProgressEvent;
+pub use dlm_core::progress::human_bytes;
 use indicatif::{ProgressBar, ProgressStyle};
 use tokio::sync::mpsc::UnboundedReceiver;
 use tokio::task::JoinHandle;
-
-/// `1536` → `1.5 KiB`. Binary units, one decimal.
-pub fn human_bytes(bytes: u64) -> String {
-    const UNITS: [&str; 5] = ["KiB", "MiB", "GiB", "TiB", "PiB"];
-    if bytes < 1024 {
-        return format!("{bytes} B");
-    }
-    let mut value = bytes as f64 / 1024.0;
-    let mut unit = 0;
-    while value >= 1024.0 && unit < UNITS.len() - 1 {
-        value /= 1024.0;
-        unit += 1;
-    }
-    format!("{value:.1} {}", UNITS[unit])
-}
 
 /// Draws a progress bar from the engine's events until the sender is dropped.
 /// `prefix` goes before the file name, e.g. `[1/3]`.
@@ -61,18 +47,4 @@ fn new_bar(total: Option<u64>) -> ProgressBar {
     bar.set_style(style.progress_chars("█░ "));
     bar.enable_steady_tick(std::time::Duration::from_millis(200));
     bar
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn human_bytes_formats() {
-        assert_eq!(human_bytes(0), "0 B");
-        assert_eq!(human_bytes(1023), "1023 B");
-        assert_eq!(human_bytes(1536), "1.5 KiB");
-        assert_eq!(human_bytes(1024 * 1024), "1.0 MiB");
-        assert_eq!(human_bytes(6_120_328_396), "5.7 GiB");
-    }
 }
