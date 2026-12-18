@@ -98,6 +98,7 @@ impl AppState {
 
     fn write_atomically(&self, path: &Path) -> std::io::Result<()> {
         use std::io::Write;
+        use std::os::unix::fs::{OpenOptionsExt, PermissionsExt};
         let dir = path
             .parent()
             .filter(|d| !d.as_os_str().is_empty())
@@ -105,7 +106,15 @@ impl AppState {
         std::fs::create_dir_all(dir)?;
         let tmp = path.with_extension("json.tmp");
         let text = serde_json::to_vec_pretty(self)?;
-        let mut file = std::fs::File::create(&tmp)?;
+        // Owner-only (0600): items may hold cookies and tokens. `mode` only
+        // applies to a new file, so fix an old leftover `.tmp` explicitly.
+        let mut file = std::fs::OpenOptions::new()
+            .write(true)
+            .create(true)
+            .truncate(true)
+            .mode(0o600)
+            .open(&tmp)?;
+        file.set_permissions(std::fs::Permissions::from_mode(0o600))?;
         file.write_all(&text)?;
         file.sync_all()?;
         std::fs::rename(&tmp, path)?;
@@ -198,6 +207,25 @@ pub struct DownloadItem {
     /// Segment count requested with `--segments`; `None` means use the config.
     #[serde(default)]
     pub segment_count: Option<u8>,
+    /// Extra request headers, `(name, value)`, from `--header`.
+    #[serde(default)]
+    pub headers: Vec<(String, String)>,
+    /// Cookies, each `name=value`, from `--cookie`.
+    #[serde(default)]
+    pub cookies: Vec<String>,
+    /// Expected SHA-256 (64 lower-case hex digits), from `--sha256`.
+    #[serde(default)]
+    pub sha256: Option<String>,
+}
+
+/// What `dlm add` can set on a new item besides its URL and folder.
+#[derive(Debug, Clone, Default)]
+pub struct ItemOptions {
+    pub file_name: Option<String>,
+    pub segment_count: Option<u8>,
+    pub headers: Vec<(String, String)>,
+    pub cookies: Vec<String>,
+    pub sha256: Option<String>,
 }
 
 impl DownloadItem {
@@ -220,6 +248,9 @@ impl DownloadItem {
             created_at,
             error_message: None,
             segment_count: None,
+            headers: Vec::new(),
+            cookies: Vec::new(),
+            sha256: None,
         }
     }
 
@@ -317,6 +348,37 @@ mod tests {
             .map(|e| e.unwrap().file_name())
             .collect();
         assert_eq!(names, vec!["state.json"]);
+    }
+
+    #[test]
+    fn old_state_file_loads_with_empty_headers() {
+        let path = temp_file("v010");
+        std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+        // An item exactly as dlm v0.1.0 wrote it.
+        let text = r#"{"version":1,"next_id":2,"items":[{"id":1,
+            "url":"https://x.test/a.iso","file_name":null,"output_dir":"/tmp",
+            "total_size":null,"supports_ranges":false,"etag":null,
+            "last_modified":null,"segments":[],"status":"Queued",
+            "created_at":0,"error_message":null,"segment_count":null}]}"#;
+        std::fs::write(&path, text).unwrap();
+        let state = AppState::load(&path).unwrap();
+        assert!(state.items[0].headers.is_empty());
+        assert!(state.items[0].cookies.is_empty());
+    }
+
+    #[test]
+    fn state_file_is_private() {
+        use std::os::unix::fs::PermissionsExt;
+        let path = temp_file("private");
+        std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+        // Both files left behind by an older dlm, readable by everyone.
+        for file in [path.clone(), path.with_extension("json.tmp")] {
+            std::fs::write(&file, "{}").unwrap();
+            std::fs::set_permissions(&file, std::fs::Permissions::from_mode(0o644)).unwrap();
+        }
+        sample().save(&path).unwrap();
+        let mode = std::fs::metadata(&path).unwrap().permissions().mode();
+        assert_eq!(mode & 0o777, 0o600);
     }
 
     #[test]

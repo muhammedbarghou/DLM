@@ -8,7 +8,7 @@
 
 **Tech Stack:** Rust stable (edition 2024), `clap` 4 with the `derive` feature. No other crates in M0.
 
-**Spec:** [PRD-dlm-2026-12-14.md](../../../PRD-dlm-2026-12-14.md) (sections 4, 7 F4/F5, 10 M0) and [CLAUDE.md](../../../CLAUDE.md).
+**Spec:** [PRD-dlm-2026-12-14.md](../../../docs/PRD-dlm-2026-12-14.md) (sections 4, 7 F4/F5, 10 M0) and [CLAUDE.md](../../../CLAUDE.md).
 
 ## Global Constraints
 

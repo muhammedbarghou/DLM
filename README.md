@@ -40,6 +40,13 @@ Options, shared with `dlm add`:
 | `--output DIR` | Folder to save in (default: `~/Downloads`) |
 | `--name NAME` | File name to save as |
 | `--segments N` | Parallel parts, 1–16 (`1` = one stream) |
+| `--header "Name: value"` | Extra request header, for example a token. Repeat for more. |
+| `--cookie "name=value"` | Cookie to send. Repeat for more. |
+| `--sha256 HEX` | Expected SHA-256 of the file. If the finished file doesn't match, it is deleted and the download fails; `dlm start` then downloads it again from the start. |
+
+Headers and cookies are saved with the queue item in `state.json`, which only your user can read. A cookie is not sent on if the server redirects to a different host; other `--header` values are.
+
+`dlm get` also takes `--limit RATE` to cap its speed, like `500K`, `2M` or `1G` (1K = 1024 bytes per second).
 
 `dlm get` can't resume. If it fails or you press Ctrl+C, the partial file is removed. Use the queue for downloads you may want to continue later.
 
@@ -63,7 +70,7 @@ Paused. Progress saved. Run `dlm start` to resume.
 |---|---|
 | `dlm add <url> [options]` | Add a URL to the queue. |
 | `dlm list` | Show every download with its status, progress and size. |
-| `dlm start` | Download the queue one item at a time. It picks up paused and failed items where they stopped. |
+| `dlm start [--limit RATE]` | Download the queue one item at a time. It picks up paused and failed items where they stopped. `--limit` caps the total speed, like `2M`. |
 | `dlm remove <id> [--delete-file]` | Take an item out of the queue. `--delete-file` also deletes its file or partial file. |
 | `dlm clear` | Forget completed downloads. The files stay on disk. |
 | `dlm config path` | Print where the config file lives. |
@@ -93,6 +100,7 @@ min_segment_size = 1048576     # files smaller than twice this use one part
 retries = 3                    # retries per part before giving up
 timeout_secs = 30              # give up on a stalled connection after this
 user_agent = "dlm/0.1.0"
+speed_limit = "2M"             # total speed for all downloads (K, M, G; 1K = 1024); unset = no limit
 ```
 
 Command-line options override the config file. An unknown key or a value out of range is an error that names the key.

@@ -8,7 +8,7 @@
 
 **Tech Stack:** serde (derive), serde_json, toml, directories.
 
-**Spec:** [PRD](../../../PRD-dlm-2026-12-14.md) sections 6 (AppState, Config), 7 F2 (atomic write), 7 F5.
+**Spec:** [PRD](../../../docs/PRD-dlm-2026-12-14.md) sections 6 (AppState, Config), 7 F2 (atomic write), 7 F5.
 
 ## Global Constraints
 

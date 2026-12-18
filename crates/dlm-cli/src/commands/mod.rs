@@ -10,6 +10,7 @@ use std::path::{Path, PathBuf};
 
 use anyhow::{Context, Result};
 use dlm_core::probe::sanitize_file_name;
+use dlm_core::request::{parse_cookie, parse_header};
 use dlm_core::state::{AppState, state_path};
 use tokio::sync::watch;
 
@@ -34,6 +35,25 @@ pub fn start_lock_path(state_file: &Path) -> PathBuf {
 pub fn checked_name(name: Option<String>) -> Result<Option<String>> {
     name.map(|n| sanitize_file_name(&n).with_context(|| format!("invalid file name '{n}'")))
         .transpose()
+}
+
+/// A header as `(name, value)`.
+type Header = (String, String);
+
+/// `--header` and `--cookie` values, checked. Errors never show a value.
+pub fn checked_request(
+    headers: &[String],
+    cookies: &[String],
+) -> Result<(Vec<Header>, Vec<String>)> {
+    let headers = headers
+        .iter()
+        .map(|h| parse_header(h))
+        .collect::<Result<_, _>>()?;
+    let cookies = cookies
+        .iter()
+        .map(|c| parse_cookie(c))
+        .collect::<Result<_, _>>()?;
+    Ok((headers, cookies))
 }
 
 /// A flag that turns true when the user presses Ctrl+C.

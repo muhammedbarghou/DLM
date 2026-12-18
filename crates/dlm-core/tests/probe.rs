@@ -1,6 +1,7 @@
 use dlm_core::config::Config;
 use dlm_core::error::Error;
 use dlm_core::probe::{build_client, probe};
+use reqwest::header::HeaderMap;
 use url::Url;
 use wiremock::matchers::{method, path};
 use wiremock::{Mock, MockServer, ResponseTemplate};
@@ -29,7 +30,9 @@ async fn probe_reads_size_ranges_etag() {
         .mount(&server)
         .await;
 
-    let info = probe(&client(), &url(&server, "/f.bin")).await.unwrap();
+    let info = probe(&client(), &url(&server, "/f.bin"), &HeaderMap::new())
+        .await
+        .unwrap();
     assert_eq!(info.total_size, Some(1234));
     assert!(info.supports_ranges);
     assert_eq!(info.etag.as_deref(), Some("\"abc\""));
@@ -53,7 +56,9 @@ async fn probe_falls_back_to_get() {
         .mount(&server)
         .await;
 
-    let info = probe(&client(), &url(&server, "/f.bin")).await.unwrap();
+    let info = probe(&client(), &url(&server, "/f.bin"), &HeaderMap::new())
+        .await
+        .unwrap();
     assert_eq!(info.total_size, Some(42));
     assert!(!info.supports_ranges);
 }
@@ -70,7 +75,7 @@ async fn probe_404_is_status_error() {
         .mount(&server)
         .await;
 
-    let err = probe(&client(), &url(&server, "/missing"))
+    let err = probe(&client(), &url(&server, "/missing"), &HeaderMap::new())
         .await
         .unwrap_err();
     assert!(matches!(err, Error::Status(404)), "{err:?}");

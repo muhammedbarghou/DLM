@@ -10,6 +10,8 @@ pub enum ProgressEvent {
     },
     /// Total bytes on disk so far, across all segments.
     Progress { downloaded: u64 },
+    /// All bytes are in; checking the file's SHA-256.
+    Verifying,
     /// Something the user should know, e.g. "remote file changed, restarting".
     Notice(String),
 }

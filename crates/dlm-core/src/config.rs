@@ -5,6 +5,7 @@ use std::path::{Path, PathBuf};
 use serde::{Deserialize, Serialize};
 
 use crate::error::{Error, Result};
+use crate::limit::parse_rate;
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(default, deny_unknown_fields)]
@@ -17,6 +18,10 @@ pub struct Config {
     pub retries: u8,
     pub timeout_secs: u64,
     pub user_agent: String,
+    /// Total speed for all downloads, like `"2M"`; `None` = unlimited.
+    pub speed_limit: Option<String>,
+    /// Queue items downloading at once, 1–8.
+    pub parallel_downloads: u8,
 }
 
 impl Default for Config {
@@ -28,6 +33,8 @@ impl Default for Config {
             retries: 3,
             timeout_secs: 30,
             user_agent: format!("dlm/{}", env!("CARGO_PKG_VERSION")),
+            speed_limit: None,
+            parallel_downloads: 1,
         }
     }
 }
@@ -76,7 +83,22 @@ impl Config {
         if self.min_segment_size == 0 {
             return Err("min_segment_size must be at least 1".into());
         }
+        if let Some(limit) = &self.speed_limit {
+            parse_rate(limit).map_err(|e| format!("speed_limit: {e}"))?;
+        }
+        if !(1..=8).contains(&self.parallel_downloads) {
+            return Err(format!(
+                "parallel_downloads = {} is out of range (1-8)",
+                self.parallel_downloads
+            ));
+        }
         Ok(())
+    }
+
+    /// The speed limit in bytes per second; `None` = unlimited.
+    /// Only meaningful after [`Config::validate`] passed.
+    pub fn speed_limit_bytes(&self) -> Option<u64> {
+        self.speed_limit.as_deref().and_then(|s| parse_rate(s).ok())
     }
 }
 
@@ -128,6 +150,31 @@ mod tests {
             let err = Config::load_from(&write_config("range", bad)).unwrap_err();
             let field = bad.split(' ').next().unwrap();
             assert!(err.to_string().contains(field), "{bad}: {err}");
+        }
+    }
+
+    #[test]
+    fn config_accepts_speed_limit() {
+        let config = Config::load_from(&write_config("limit", "speed_limit = \"2M\"\n")).unwrap();
+        assert_eq!(config.speed_limit_bytes(), Some(2 * 1024 * 1024));
+        assert_eq!(Config::default().speed_limit_bytes(), None);
+    }
+
+    #[test]
+    fn config_rejects_bad_speed_limit() {
+        let err =
+            Config::load_from(&write_config("bad-limit", "speed_limit = \"fast\"\n")).unwrap_err();
+        assert!(err.to_string().contains("speed_limit"), "{err}");
+    }
+
+    #[test]
+    fn config_rejects_parallel_out_of_range() {
+        for bad in ["parallel_downloads = 0", "parallel_downloads = 9"] {
+            let err = Config::load_from(&write_config("parallel", bad)).unwrap_err();
+            assert!(
+                err.to_string().contains("parallel_downloads"),
+                "{bad}: {err}"
+            );
         }
     }
 

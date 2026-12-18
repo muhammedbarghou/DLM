@@ -5,22 +5,29 @@ use std::process::ExitCode;
 use anyhow::Result;
 use dlm_core::config::Config;
 use dlm_core::downloader::{Outcome, download};
+use dlm_core::limit::RateLimiter;
 use dlm_core::probe::{build_client, validate_url};
 use dlm_core::state::DownloadItem;
 use tokio::sync::mpsc;
 
-use crate::DownloadArgs;
+use crate::GetArgs;
 use crate::ui;
 
-pub async fn run(args: DownloadArgs) -> Result<ExitCode> {
+pub async fn run(args: GetArgs) -> Result<ExitCode> {
     let mut config = Config::load()?;
+    let limiter = RateLimiter::new(args.limit.or(config.speed_limit_bytes()));
+    let args = args.download;
     if let Some(segments) = args.segments {
         config.segments = segments;
     }
     validate_url(&args.url)?;
     let name = super::checked_name(args.name)?;
+    let (headers, cookies) = super::checked_request(&args.headers, &args.cookies)?;
     let output = args.output.unwrap_or_else(|| config.download_dir.clone());
     let mut item = DownloadItem::new(0, args.url, name, output);
+    item.headers = headers;
+    item.cookies = cookies;
+    item.sha256 = args.sha256;
 
     let client = build_client(&config)?;
     let (events, rx) = mpsc::unbounded_channel();
@@ -31,6 +38,7 @@ pub async fn run(args: DownloadArgs) -> Result<ExitCode> {
         &client,
         &mut item,
         &config,
+        &limiter,
         &events,
         cancel,
         &mut |_| Ok(()),

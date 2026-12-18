@@ -2,6 +2,7 @@ use std::path::{Path, PathBuf};
 
 use dlm_core::config::Config;
 use dlm_core::downloader::{Outcome, download};
+use dlm_core::limit::RateLimiter;
 use dlm_core::probe::build_client;
 use dlm_core::progress::ProgressEvent;
 use dlm_core::state::{DownloadItem, DownloadStatus, Segment};
@@ -91,6 +92,7 @@ async fn run(item: &mut DownloadItem) -> (Outcome, Vec<ProgressEvent>) {
         &client,
         item,
         &Config::default(),
+        &RateLimiter::unlimited(),
         &tx,
         cancel_rx,
         &mut |_| Ok(()),
