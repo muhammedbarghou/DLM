@@ -1,8 +1,10 @@
 //! Terminal output: progress bars and readable sizes.
 
-use dlm_core::progress::ProgressEvent;
+use std::collections::HashMap;
+
 pub use dlm_core::progress::human_bytes;
-use indicatif::{ProgressBar, ProgressStyle};
+use dlm_core::progress::{ItemResult, ProgressEvent, QueueEvent};
+use indicatif::{MultiProgress, ProgressBar, ProgressStyle};
 use tokio::sync::mpsc::UnboundedReceiver;
 use tokio::task::JoinHandle;
 
@@ -31,6 +33,59 @@ pub fn show_progress(
             }
         }
         bar.abandon();
+    })
+}
+
+/// Draws one bar per running queue item until the sender is dropped. A
+/// failed item's error is printed above the bars as soon as it happens.
+pub fn show_queue_progress(mut events: UnboundedReceiver<QueueEvent>) -> JoinHandle<()> {
+    tokio::spawn(async move {
+        let bars = MultiProgress::new();
+        let mut running: HashMap<u32, ProgressBar> = HashMap::new();
+        // Like `show_progress`: a hidden target (not a terminal) drops println.
+        let say = |text: String| {
+            if bars.is_hidden() {
+                eprintln!("{text}");
+            } else {
+                let _ = bars.println(text);
+            }
+        };
+        while let Some(event) = events.recv().await {
+            match event {
+                QueueEvent::Item { id, event } => match event {
+                    ProgressEvent::Started { file_name, total } => {
+                        let bar = bars.add(new_bar(total));
+                        bar.set_message(format!("#{id} {file_name}"));
+                        // A restart sends Started again: the new bar replaces the old.
+                        if let Some(old) = running.insert(id, bar) {
+                            bars.remove(&old);
+                        }
+                    }
+                    ProgressEvent::Progress { downloaded } => {
+                        if let Some(bar) = running.get(&id) {
+                            bar.set_position(downloaded);
+                        }
+                    }
+                    ProgressEvent::Verifying => {
+                        if let Some(bar) = running.get(&id) {
+                            bar.set_message(format!("{}  verifying SHA-256…", bar.message()));
+                        }
+                    }
+                    ProgressEvent::Notice(text) => say(text),
+                },
+                QueueEvent::Finished { id, result } => {
+                    let bar = running.remove(&id);
+                    match result {
+                        ItemResult::Completed(_) => bar.iter().for_each(ProgressBar::finish),
+                        ItemResult::Paused => bar.iter().for_each(ProgressBar::abandon),
+                        ItemResult::Failed(error) => {
+                            bar.iter().for_each(ProgressBar::abandon);
+                            say(format!("#{id} failed: {error}"));
+                        }
+                    }
+                }
+            }
+        }
     })
 }
 

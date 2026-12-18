@@ -61,7 +61,7 @@ ID  NAME        STATUS  PROGRESS  SIZE
 1   ubuntu.iso  Queued  -         ?
 
 $ dlm start
-[1/1] ubuntu.iso  ████████░░░░░░░  52%  2.9/5.7 GiB  18.2 MiB/s  ETA 2m41s
+#1 ubuntu.iso  ████████░░░░░░░  52%  2.9/5.7 GiB  18.2 MiB/s  ETA 2m41s
 ^C
 Paused. Progress saved. Run `dlm start` to resume.
 ```
@@ -70,7 +70,7 @@ Paused. Progress saved. Run `dlm start` to resume.
 |---|---|
 | `dlm add <url> [options]` | Add a URL to the queue. |
 | `dlm list` | Show every download with its status, progress and size. |
-| `dlm start [--limit RATE]` | Download the queue one item at a time. It picks up paused and failed items where they stopped. `--limit` caps the total speed, like `2M`. |
+| `dlm start [--limit RATE] [--parallel N]` | Download the queue, `N` items at once (1–8, default 1). It picks up paused and failed items where they stopped, and items you `dlm add` while it runs. `--limit` caps the total speed of all items together, like `2M`. |
 | `dlm remove <id> [--delete-file]` | Take an item out of the queue. `--delete-file` also deletes its file or partial file. |
 | `dlm clear` | Forget completed downloads. The files stay on disk. |
 | `dlm config path` | Print where the config file lives. |
@@ -78,7 +78,7 @@ Paused. Progress saved. Run `dlm start` to resume.
 **Running commands at the same time:**
 - Only one `dlm start` runs at a time.
 - You can still `add`, `list`, `remove` and `clear` from another terminal while it runs.
-- You can't remove the item that is downloading at that moment.
+- You can't remove an item while it is downloading.
 
 ### Resuming
 
@@ -99,8 +99,9 @@ segments = 4                   # parallel parts per download, 1-16
 min_segment_size = 1048576     # files smaller than twice this use one part
 retries = 3                    # retries per part before giving up
 timeout_secs = 30              # give up on a stalled connection after this
-user_agent = "dlm/0.1.0"
+user_agent = "dlm/0.2.0"
 speed_limit = "2M"             # total speed for all downloads (K, M, G; 1K = 1024); unset = no limit
+parallel_downloads = 1         # queue items downloading at once, 1-8
 ```
 
 Command-line options override the config file. An unknown key or a value out of range is an error that names the key.

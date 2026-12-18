@@ -1,5 +1,7 @@
 //! Progress events sent to front ends.
 
+use std::path::PathBuf;
+
 /// What the engine reports while it works. Front ends decide how to show it.
 #[derive(Debug, Clone, PartialEq)]
 pub enum ProgressEvent {
@@ -14,6 +16,31 @@ pub enum ProgressEvent {
     Verifying,
     /// Something the user should know, e.g. "remote file changed, restarting".
     Notice(String),
+}
+
+/// What the queue runner reports: each item's own events, tagged with its ID,
+/// and how each item ended.
+#[derive(Debug, Clone, PartialEq)]
+pub enum QueueEvent {
+    Item {
+        id: u32,
+        event: ProgressEvent,
+    },
+    /// Sent after the item's last `Item` event.
+    Finished {
+        id: u32,
+        result: ItemResult,
+    },
+}
+
+/// How one queue item ended in this run.
+#[derive(Debug, Clone, PartialEq)]
+pub enum ItemResult {
+    /// The file is at this path.
+    Completed(PathBuf),
+    Paused,
+    /// The error, as text.
+    Failed(String),
 }
 
 /// `1536` → `1.5 KiB`. Binary units, one decimal.

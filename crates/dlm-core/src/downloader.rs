@@ -355,8 +355,12 @@ async fn run(
             return Err(Error::ChecksumMismatch { expected, actual });
         }
     }
-    let target = unique_path(&item.output_dir, &name);
-    tokio::fs::rename(&part, &target).await?;
+    let target = claim_unique_path(&item.output_dir, &name)?;
+    // Replaces the empty placeholder that reserved the name.
+    if let Err(e) = tokio::fs::rename(&part, &target).await {
+        let _ = tokio::fs::remove_file(&target).await;
+        return Err(e.into());
+    }
     item.file_name = target
         .file_name()
         .and_then(|n| n.to_str())
@@ -607,22 +611,31 @@ impl Job {
     }
 }
 
-/// `dir/name`, or `dir/name (1).ext`, `dir/name (2).ext`, ... if taken.
-pub fn unique_path(dir: &Path, name: &str) -> PathBuf {
-    let candidate = dir.join(name);
-    if !candidate.exists() {
-        return candidate;
-    }
+/// Picks `dir/name`, or `dir/name (1).ext`, `dir/name (2).ext`, ... if taken,
+/// and reserves it by creating an empty file there. Creating with
+/// `create_new` fails if the name exists, so two downloads finishing at the
+/// same moment can never pick the same name.
+fn claim_unique_path(dir: &Path, name: &str) -> std::io::Result<PathBuf> {
     let path = Path::new(name);
     let stem = path.file_stem().and_then(|s| s.to_str()).unwrap_or(name);
-    let numbered = |n: u32| match path.extension().and_then(|e| e.to_str()) {
-        Some(ext) => format!("{stem} ({n}).{ext}"),
-        None => format!("{stem} ({n})"),
+    let candidate = |n: u32| match (n, path.extension().and_then(|e| e.to_str())) {
+        (0, _) => dir.join(name),
+        (n, Some(ext)) => dir.join(format!("{stem} ({n}).{ext}")),
+        (n, None) => dir.join(format!("{stem} ({n})")),
     };
-    (1..)
-        .map(|n| dir.join(numbered(n)))
-        .find(|p| !p.exists())
-        .unwrap_or(candidate)
+    let mut n = 0;
+    loop {
+        let path = candidate(n);
+        match std::fs::OpenOptions::new()
+            .write(true)
+            .create_new(true)
+            .open(&path)
+        {
+            Ok(_) => return Ok(path),
+            Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => n += 1,
+            Err(e) => return Err(e),
+        }
+    }
 }
 
 #[cfg(test)]
@@ -817,17 +830,26 @@ mod tests {
     }
 
     #[test]
-    fn unique_path_appends_number() {
+    fn claim_unique_path_appends_number() {
         let dir = std::env::temp_dir().join(format!("dlm-unit-unique-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&dir);
         std::fs::create_dir_all(&dir).unwrap();
-        assert_eq!(unique_path(&dir, "a.iso"), dir.join("a.iso"));
-        std::fs::write(dir.join("a.iso"), b"").unwrap();
-        assert_eq!(unique_path(&dir, "a.iso"), dir.join("a (1).iso"));
-        std::fs::write(dir.join("a (1).iso"), b"").unwrap();
-        assert_eq!(unique_path(&dir, "a.iso"), dir.join("a (2).iso"));
+        // Each call reserves its name by creating it, so the next one moves on.
+        assert_eq!(claim_unique_path(&dir, "a.iso").unwrap(), dir.join("a.iso"));
+        assert!(dir.join("a.iso").exists());
+        assert_eq!(
+            claim_unique_path(&dir, "a.iso").unwrap(),
+            dir.join("a (1).iso")
+        );
+        assert_eq!(
+            claim_unique_path(&dir, "a.iso").unwrap(),
+            dir.join("a (2).iso")
+        );
         std::fs::write(dir.join("README"), b"").unwrap();
-        assert_eq!(unique_path(&dir, "README"), dir.join("README (1)"));
+        assert_eq!(
+            claim_unique_path(&dir, "README").unwrap(),
+            dir.join("README (1)")
+        );
         std::fs::remove_dir_all(&dir).unwrap();
     }
 }

@@ -3,7 +3,7 @@
 A small CLI download manager: progress bar, resume, parallel segments, a simple queue.
 Full spec: [PRD-dlm-2026-12-14.md](docs/PRD-dlm-2026-12-14.md). Read the relevant PRD section before any milestone.
 
-**Current milestone: v1.x engine** ([plan](docs/2026-12-18-v1x-engine.md)), Task 4 SHA-256 verification. v0.1.0 released (M0–M6 done and merged).
+**Current milestone: v1.x engine** ([plan](docs/2026-12-18-v1x-engine.md)), Task 5 queue runner in core, parallel downloads. v0.1.0 released (M0–M6 done and merged).
 
 The project has two equal goals: a tool Muhammed uses daily, and learning Rust (he is a complete beginner) plus disciplined work with an AI agent. **You are a pair programmer and teacher, not a code vending machine.** Every line must end up understood by Muhammed.
 
@@ -29,6 +29,7 @@ The project has two equal goals: a tool Muhammed uses daily, and learning Rust (
 | v1.x T2 | `Config::validate` for `speed_limit` and `parallel_downloads` (Claude writes it, by choice) |
 | v1.x T3 | `parse_header` and `parse_cookie` with their tests (Claude writes it, by choice) |
 | v1.x T4 | `parse_sha256` and the hex formatting helper (Claude writes it, by choice) |
+| v1.x T5 | The CLI summary lines after `run_queue` (Claude writes it, by choice) |
 
 ## Code rules
 

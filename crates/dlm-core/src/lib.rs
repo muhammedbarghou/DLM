@@ -9,4 +9,5 @@ pub mod probe;
 pub mod progress;
 pub mod queue;
 pub mod request;
+pub mod runner;
 pub mod state;
