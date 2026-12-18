@@ -239,6 +239,44 @@ async fn item_added_during_run_is_downloaded() {
 }
 
 #[tokio::test]
+async fn item_added_during_run_uses_a_free_slot() {
+    let server = MockServer::start().await;
+    let (dir, state) = temp_dir("free-slot");
+    serve(
+        &server,
+        "/slow.bin",
+        200,
+        body(1, 1000),
+        Duration::from_secs(3),
+    )
+    .await;
+    serve(&server, "/quick.bin", 200, body(2, 1000), Duration::ZERO).await;
+    add(&state, format!("{}/slow.bin", server.uri()), &dir, None);
+    let (late_state, late_dir, late_url) = (
+        state.clone(),
+        dir.clone(),
+        format!("{}/quick.bin", server.uri()),
+    );
+    tokio::spawn(async move {
+        tokio::time::sleep(Duration::from_millis(200)).await;
+        add(&late_state, late_url, &late_dir, None);
+    });
+    // Two slots, one busy with a slow item: the new one must not wait for it.
+    let (summary, events) = run_simple(&state, 2).await;
+    assert_eq!(summary.completed, 2);
+    let finished = |id| {
+        events
+            .iter()
+            .position(|e| matches!(e, QueueEvent::Finished { id: i, .. } if *i == id))
+            .unwrap()
+    };
+    assert!(
+        finished(2) < finished(1),
+        "the quick item waited for the slow one"
+    );
+}
+
+#[tokio::test]
 async fn failed_item_not_retried_in_same_run() {
     let server = MockServer::start().await;
     let (dir, state) = temp_dir("not-retried");
