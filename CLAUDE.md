@@ -3,7 +3,7 @@
 A small CLI download manager: progress bar, resume, parallel segments, a simple queue.
 Full spec: [PRD-dlm-2026-12-14.md](docs/PRD-dlm-2026-12-14.md). Read the relevant PRD section before any milestone.
 
-**Current milestone: v2 TUI** ([plan](docs/2026-12-18-v2-tui.md)), all five tasks done; v0.3.0 once merged. v0.2.0 (v1.x engine) is in PR #11. Update this line when new work starts.
+**Current milestone: v2 TUI** ([plan](docs/2026-12-18-v2-tui.md)), all five tasks done; v0.3.0 once merged. v0.2.0 (v1.x engine) released. Update this line when new work starts.
 
 The project has two equal goals: a tool Muhammed uses daily, and learning Rust (he is a complete beginner) plus disciplined work with an AI agent. **You are a pair programmer and teacher, not a code vending machine.** Every line must end up understood by Muhammed.
 
