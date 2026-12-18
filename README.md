@@ -23,8 +23,10 @@ This installs the `dlm` command into `~/.cargo/bin`.
 curl -LO https://github.com/muhammedbarghou/DLM/releases/latest/download/dlm-x86_64-unknown-linux-musl.tar.gz
 curl -LO https://github.com/muhammedbarghou/DLM/releases/latest/download/dlm-x86_64-unknown-linux-musl.tar.gz.sha256
 sha256sum -c dlm-x86_64-unknown-linux-musl.tar.gz.sha256
-tar xzf dlm-x86_64-unknown-linux-musl.tar.gz && install -m 755 dlm ~/.local/bin/
+tar xzf dlm-x86_64-unknown-linux-musl.tar.gz && install -Dm755 dlm ~/.local/bin/dlm
 ```
+
+`install -D` creates `~/.local/bin` if it is missing. If `dlm` is not found afterwards, add `~/.local/bin` to your `PATH`.
 
 **Latest code** from GitHub:
 

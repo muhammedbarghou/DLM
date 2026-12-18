@@ -90,7 +90,8 @@ import yaml
 w = yaml.safe_load(open(".github/workflows/release.yml"))
 jobs = w["jobs"]
 assert w["permissions"] == {"contents": "read"}, w.get("permissions")
-assert jobs["publish"]["needs"] == ["check"], jobs["publish"].get("needs")
+# Publishing can't be undone: only publish once the binary built too.
+assert set(jobs["publish"]["needs"]) == {"check", "build"}, jobs["publish"].get("needs")
 assert jobs["build"]["needs"] == ["check"], jobs["build"].get("needs")
 assert set(jobs["release"]["needs"]) == {"publish", "build"}, jobs["release"].get("needs")
 for name, job in jobs.items():

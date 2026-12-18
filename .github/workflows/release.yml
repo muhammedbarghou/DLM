@@ -45,7 +45,9 @@ jobs:
         run: cargo test --workspace
 
   publish:
-    needs: [check]
+    # After build too: a publish can't be undone, so a broken binary build
+    # must stop the release before anything reaches crates.io.
+    needs: [check, build]
     runs-on: ubuntu-latest
     permissions:
       contents: read
