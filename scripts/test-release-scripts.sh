@@ -82,6 +82,24 @@ FAKE_CODES="" run scripts/publish-crates.sh
 grep -q "^https://crates.io/api/v1/crates/dlm-core/$version$" "$LOG_DIR/curl.log" \
     && pass "asks crates.io for the exact version" || fail "asks crates.io for the exact version" "$(cat "$LOG_DIR/curl.log")"
 
+# --- release.yml ---
+# Nothing is published or released unless the checks passed, and each job
+# gets only the permissions it needs.
+if out="$(python3 - 2>&1 <<'PY'
+import yaml
+w = yaml.safe_load(open(".github/workflows/release.yml"))
+jobs = w["jobs"]
+assert w["permissions"] == {"contents": "read"}, w.get("permissions")
+assert jobs["publish"]["needs"] == ["check"], jobs["publish"].get("needs")
+assert jobs["build"]["needs"] == ["check"], jobs["build"].get("needs")
+assert set(jobs["release"]["needs"]) == {"publish", "build"}, jobs["release"].get("needs")
+for name, job in jobs.items():
+    perms = job.get("permissions", {})
+    assert ("id-token" in perms) == (name == "publish"), f"id-token in {name}"
+    assert (perms.get("contents") == "write") == (name == "release"), f"contents in {name}"
+PY
+)"; then pass "workflow jobs and permissions"; else fail "workflow jobs and permissions" "$out"; fi
+
 if [ "$failures" -gt 0 ]; then
     echo "$failures failed"
     exit 1
