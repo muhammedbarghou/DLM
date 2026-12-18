@@ -1,6 +1,7 @@
 //! `dlm tui`: a full-screen view of the queue.
 
 pub mod app;
+pub mod speed;
 pub mod view;
 
 use std::process::ExitCode;
