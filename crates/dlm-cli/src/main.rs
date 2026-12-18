@@ -1,4 +1,5 @@
 mod commands;
+mod tui;
 mod ui;
 
 use std::path::PathBuf;
@@ -36,6 +37,8 @@ enum Command {
     Clear,
     /// Download a URL now, without the queue
     Get(GetArgs),
+    /// Open the full-screen queue view
+    Tui(StartArgs),
     /// Show configuration information
     Config {
         #[command(subcommand)]
@@ -105,6 +108,7 @@ async fn main() -> ExitCode {
         Command::Start(args) => commands::start::run(args).await,
         Command::Remove { id, delete_file } => commands::remove::run(id, delete_file),
         Command::Clear => commands::clear::run(),
+        Command::Tui(args) => tui::run(args.limit, args.parallel).await,
         Command::Config {
             action: ConfigAction::Path,
         } => commands::config::path(),
@@ -226,6 +230,16 @@ mod tests {
         };
         assert_eq!(args.headers, vec!["X-A: 1", "X-B: 2"]);
         assert_eq!(args.cookies, vec!["a=1", "b=2"]);
+    }
+
+    #[test]
+    fn parses_tui_with_options() {
+        let cli = Cli::try_parse_from(["dlm", "tui", "--limit", "1M", "--parallel", "2"]).unwrap();
+        let Command::Tui(args) = cli.command else {
+            panic!("expected Tui")
+        };
+        assert_eq!(args.limit, Some(1024 * 1024));
+        assert_eq!(args.parallel, Some(2));
     }
 
     #[test]

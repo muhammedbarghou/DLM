@@ -2,6 +2,7 @@
 
 use std::collections::HashSet;
 use std::path::PathBuf;
+use std::time::Duration;
 
 use reqwest::Client;
 use tokio::sync::mpsc::{self, UnboundedSender};
@@ -14,6 +15,9 @@ use crate::error::{Error, Result};
 use crate::limit::RateLimiter;
 use crate::progress::{ItemResult, QueueEvent};
 use crate::state::{AppState, DownloadItem};
+
+/// How often a run with a free slot rereads the queue for new items.
+const RECHECK: Duration = Duration::from_secs(1);
 
 pub struct RunOptions {
     /// Items downloading at once (at least 1).
@@ -74,8 +78,21 @@ pub async fn run_queue(
             };
             tasks.spawn(job.run(item));
         }
-        let Some(joined) = tasks.join_next().await else {
+        if tasks.is_empty() {
             break; // nothing running and nothing left to start
+        }
+        // With a slot free, look for newly added items now and then instead
+        // of waiting for a running download to finish first.
+        let joined = if tasks.len() < parallel && !*cancel.borrow() {
+            tokio::select! {
+                joined = tasks.join_next() => joined,
+                () = tokio::time::sleep(RECHECK) => continue,
+            }
+        } else {
+            tasks.join_next().await
+        };
+        let Some(joined) = joined else {
+            break;
         };
         let (id, result) = joined.map_err(|e| Error::Io(e.into()))?;
         match &result {

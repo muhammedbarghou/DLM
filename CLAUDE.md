@@ -3,7 +3,7 @@
 A small CLI download manager: progress bar, resume, parallel segments, a simple queue.
 Full spec: [PRD-dlm-2026-12-14.md](docs/PRD-dlm-2026-12-14.md). Read the relevant PRD section before any milestone.
 
-**Current milestone: v0.2.0 released** (v1.x engine done: [plan](docs/2026-12-18-v1x-engine.md)). Next is the TUI ([plan](docs/2026-12-18-v2-tui.md)). Update this line when new work starts.
+**Current milestone: v2 TUI** ([plan](docs/2026-12-18-v2-tui.md)), all five tasks done; v0.3.0 once merged. v0.2.0 (v1.x engine) released. Update this line when new work starts.
 
 The project has two equal goals: a tool Muhammed uses daily, and learning Rust (he is a complete beginner) plus disciplined work with an AI agent. **You are a pair programmer and teacher, not a code vending machine.** Every line must end up understood by Muhammed.
 
@@ -30,6 +30,11 @@ The project has two equal goals: a tool Muhammed uses daily, and learning Rust (
 | v1.x T3 | `parse_header` and `parse_cookie` with their tests (Claude writes it, by choice) |
 | v1.x T4 | `parse_sha256` and the hex formatting helper (Claude writes it, by choice) |
 | v1.x T5 | The CLI summary lines after `run_queue` (Claude writes it, by choice) |
+| v2 T1 | The key-reader thread (Claude writes it, by choice) |
+| v2 T2 | `SpeedMeter` (Claude writes it, by choice) |
+| v2 T3 | The status-to-colour mapping (Claude writes it, by choice) |
+| v2 T4 | `App::handle_key` for start, pause, quit and selection (Claude writes it, by choice) |
+| v2 T5 | The `Mode::AddUrl` key handling (Claude writes it, by choice) |
 
 ## Code rules
 

@@ -80,6 +80,25 @@ Paused. Progress saved. Run `dlm start` to resume.
 - You can still `add`, `list`, `remove` and `clear` from another terminal while it runs.
 - You can't remove an item while it is downloading.
 
+### Full-screen view
+
+```bash
+dlm tui [--limit RATE] [--parallel N]
+```
+
+`dlm tui` shows the queue with live progress, speed and ETA, and lets you run it from the keyboard. `--limit` and `--parallel` work as in `dlm start`.
+
+| Key | What it does |
+|---|---|
+| `s` | Start the queue, or pause it while it runs |
+| `a` | Add a URL (type it, Enter to add, Esc to cancel). It goes to your download folder. |
+| `d` | Remove the selected item from the queue. Its files stay on disk; use `dlm remove --delete-file` to delete them. |
+| `c` | Forget completed items |
+| `↑` `↓` or `k` `j` | Select an item |
+| `q` or Ctrl+C | Quit. If downloads are running, they are paused and saved first. |
+
+While it downloads, the TUI counts as a `dlm start`: only one of them can run the queue at a time. Items you `dlm add` from another terminal show up within a moment.
+
 ### Resuming
 
 Press Ctrl+C during `dlm start` and run it again later. Even after a reboot, it continues from where it stopped.
@@ -99,7 +118,7 @@ segments = 4                   # parallel parts per download, 1-16
 min_segment_size = 1048576     # files smaller than twice this use one part
 retries = 3                    # retries per part before giving up
 timeout_secs = 30              # give up on a stalled connection after this
-user_agent = "dlm/0.2.0"
+user_agent = "dlm/0.3.0"
 speed_limit = "2M"             # total speed for all downloads (K, M, G; 1K = 1024); unset = no limit
 parallel_downloads = 1         # queue items downloading at once, 1-8
 ```
