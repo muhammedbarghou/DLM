@@ -4,6 +4,7 @@ use std::sync::{Arc, Mutex};
 use dlm_core::config::Config;
 use dlm_core::downloader::{Outcome, download};
 use dlm_core::error::Error;
+use dlm_core::limit::RateLimiter;
 use dlm_core::probe::build_client;
 use dlm_core::state::{DownloadItem, DownloadStatus, Segment};
 use tokio::sync::{mpsc, watch};
@@ -99,7 +100,16 @@ async fn run(item: &mut DownloadItem, config: &Config) -> Result<Outcome, Error>
     let client = build_client(config).unwrap();
     let (tx, _rx) = mpsc::unbounded_channel();
     let (_cancel_tx, cancel_rx) = watch::channel(false);
-    download(&client, item, config, &tx, cancel_rx, &mut |_| Ok(())).await
+    download(
+        &client,
+        item,
+        config,
+        &RateLimiter::unlimited(),
+        &tx,
+        cancel_rx,
+        &mut |_| Ok(()),
+    )
+    .await
 }
 
 /// The Range headers of all requests after the probe (the first, plain GET).

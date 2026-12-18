@@ -18,6 +18,7 @@ use url::Url;
 
 use crate::config::Config;
 use crate::error::{Error, Result};
+use crate::limit::RateLimiter;
 use crate::probe::{RemoteInfo, check_status, file_name_from_url, probe, validate_url};
 use crate::progress::ProgressEvent;
 use crate::state::{DownloadItem, DownloadStatus, Segment};
@@ -143,6 +144,7 @@ pub async fn download(
     client: &Client,
     item: &mut DownloadItem,
     config: &Config,
+    limiter: &RateLimiter,
     events: &UnboundedSender<ProgressEvent>,
     cancel: watch::Receiver<bool>,
     checkpoint: &mut (dyn FnMut(&DownloadItem) -> Result<()> + Send),
@@ -151,6 +153,7 @@ pub async fn download(
         client,
         item,
         config,
+        limiter,
         events,
         cancel.clone(),
         checkpoint,
@@ -163,7 +166,10 @@ pub async fn download(
             "{}: the server can't resume this download; starting over",
             item.display_name()
         )));
-        result = run(client, item, config, events, cancel, checkpoint, true).await;
+        result = run(
+            client, item, config, limiter, events, cancel, checkpoint, true,
+        )
+        .await;
     }
     if let Err(e) = &result {
         item.status = DownloadStatus::Failed;
@@ -172,10 +178,13 @@ pub async fn download(
     result
 }
 
+// The private twin of `download`, plus `force_fresh`.
+#[allow(clippy::too_many_arguments)]
 async fn run(
     client: &Client,
     item: &mut DownloadItem,
     config: &Config,
+    limiter: &RateLimiter,
     events: &UnboundedSender<ProgressEvent>,
     mut cancel: watch::Receiver<bool>,
     checkpoint: &mut (dyn FnMut(&DownloadItem) -> Result<()> + Send),
@@ -246,7 +255,7 @@ async fn run(
         total: item.total_size,
     });
 
-    let (counters, mut pool) = start_tasks(client, &url, item, &part, config.retries);
+    let (counters, mut pool) = start_tasks(client, &url, item, &part, config.retries, limiter);
     // Parts the server turned away as busy (429/503), waiting for a free slot.
     let mut waiting: Vec<usize> = Vec::new();
     // Connections freed while no part was waiting for one.
@@ -356,6 +365,7 @@ fn start_tasks(
     item: &DownloadItem,
     part: &Path,
     retries: u8,
+    limiter: &RateLimiter,
 ) -> (Vec<Arc<AtomicU64>>, Pool) {
     let job = Job {
         client: client.clone(),
@@ -369,6 +379,7 @@ fn start_tasks(
         part: part.to_path_buf(),
         can_range: item.supports_ranges,
         retries,
+        limiter: limiter.clone(),
     };
     let whole_file = item.segments.len() <= 1;
     let parts: Vec<PartSpec> = if item.segments.is_empty() {
@@ -452,6 +463,7 @@ struct Job {
     part: PathBuf,
     can_range: bool,
     retries: u8,
+    limiter: RateLimiter,
 }
 
 impl Job {
@@ -474,16 +486,7 @@ impl Job {
                 Some(end) if !(whole_file && done == 0) => Some((offset, end)),
                 _ => None,
             };
-            let result = fetch(
-                self.client.clone(),
-                self.url.clone(),
-                range,
-                self.if_range.clone(),
-                self.part.clone(),
-                offset,
-                counter.clone(),
-            )
-            .await;
+            let result = self.fetch(range, offset, &counter).await;
             let error = match result {
                 Ok(()) => return Ok(()),
                 Err(e) => e,
@@ -523,62 +526,63 @@ async fn stop(tasks: &mut JoinSet<(usize, Result<()>)>, error: Error) -> Error {
 
 /// Downloads `range` (inclusive), or the whole body when `None`, into `part`
 /// starting at `offset`, adding each written chunk's length to `counter`.
-async fn fetch(
-    client: Client,
-    url: Url,
-    range: Option<(u64, u64)>,
-    if_range: Option<String>,
-    part: PathBuf,
-    offset: u64,
-    counter: Arc<AtomicU64>,
-) -> Result<()> {
-    let mut request = client.get(url);
-    if let Some((from, to)) = range {
-        request = request.header(RANGE, format!("bytes={from}-{to}"));
-        // If the file changed since the probe, the server sends 200 with the
-        // whole new file, which becomes RangeIgnored and a clean restart.
-        if let Some(validator) = if_range {
-            request = request.header(IF_RANGE, validator);
-        }
-    }
-    let response = check_status(request.send().await?)?;
-    // Bytes this request may write; `None` means the whole body.
-    let mut remaining = match range {
-        Some((from, to)) => {
-            let content_range = response
-                .headers()
-                .get(CONTENT_RANGE)
-                .and_then(|v| v.to_str().ok())
-                .unwrap_or("");
-            // A 200, or a 206 for other bytes, would land at the wrong offset.
-            if response.status() != StatusCode::PARTIAL_CONTENT
-                || !content_range.starts_with(&format!("bytes {from}-"))
-            {
-                return Err(Error::RangeIgnored);
-            }
-            Some(to - from + 1)
-        }
-        None => None,
-    };
-    let mut file = OpenOptions::new().write(true).open(&part).await?;
-    file.seek(SeekFrom::Start(offset)).await?;
-    let mut body = response.bytes_stream();
-    while let Some(chunk) = body.next().await {
-        let chunk = chunk?;
-        let take = remaining.map_or(chunk.len(), |r| chunk.len().min(r as usize));
-        file.write_all(&chunk[..take]).await?;
-        // Count only bytes the OS has received, so saved progress never
-        // runs ahead of the file.
-        file.flush().await?;
-        counter.fetch_add(take as u64, Ordering::Relaxed);
-        if let Some(r) = remaining.as_mut() {
-            *r -= take as u64;
-            if *r == 0 {
-                break; // ignore anything the server sends past the range
+impl Job {
+    async fn fetch(
+        &self,
+        range: Option<(u64, u64)>,
+        offset: u64,
+        counter: &AtomicU64,
+    ) -> Result<()> {
+        let mut request = self.client.get(self.url.clone());
+        if let Some((from, to)) = range {
+            request = request.header(RANGE, format!("bytes={from}-{to}"));
+            // If the file changed since the probe, the server sends 200 with the
+            // whole new file, which becomes RangeIgnored and a clean restart.
+            if let Some(validator) = &self.if_range {
+                request = request.header(IF_RANGE, validator);
             }
         }
+        let response = check_status(request.send().await?)?;
+        // Bytes this request may write; `None` means the whole body.
+        let mut remaining = match range {
+            Some((from, to)) => {
+                let content_range = response
+                    .headers()
+                    .get(CONTENT_RANGE)
+                    .and_then(|v| v.to_str().ok())
+                    .unwrap_or("");
+                // A 200, or a 206 for other bytes, would land at the wrong offset.
+                if response.status() != StatusCode::PARTIAL_CONTENT
+                    || !content_range.starts_with(&format!("bytes {from}-"))
+                {
+                    return Err(Error::RangeIgnored);
+                }
+                Some(to - from + 1)
+            }
+            None => None,
+        };
+        let mut file = OpenOptions::new().write(true).open(&self.part).await?;
+        file.seek(SeekFrom::Start(offset)).await?;
+        let mut body = response.bytes_stream();
+        while let Some(chunk) = body.next().await {
+            let chunk = chunk?;
+            let take = remaining.map_or(chunk.len(), |r| chunk.len().min(r as usize));
+            file.write_all(&chunk[..take]).await?;
+            // Count only bytes the OS has received, so saved progress never
+            // runs ahead of the file.
+            file.flush().await?;
+            counter.fetch_add(take as u64, Ordering::Relaxed);
+            // Pay for the chunk; sleeps here when over the speed limit.
+            self.limiter.acquire(take as u64).await;
+            if let Some(r) = remaining.as_mut() {
+                *r -= take as u64;
+                if *r == 0 {
+                    break; // ignore anything the server sends past the range
+                }
+            }
+        }
+        Ok(())
     }
-    Ok(())
 }
 
 /// `dir/name`, or `dir/name (1).ext`, `dir/name (2).ext`, ... if taken.

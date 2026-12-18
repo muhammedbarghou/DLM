@@ -5,6 +5,7 @@ use std::path::PathBuf;
 use std::process::ExitCode;
 
 use clap::{Args, Parser, Subcommand};
+use dlm_core::limit::parse_rate;
 
 /// A simple download manager for Linux.
 #[derive(Parser)]
@@ -21,7 +22,7 @@ enum Command {
     /// Show all items in the queue
     List,
     /// Download all queued and paused items
-    Start,
+    Start(StartArgs),
     /// Remove an item from the queue
     Remove {
         /// ID of the item, as shown by `dlm list`
@@ -33,7 +34,7 @@ enum Command {
     /// Remove all completed items from the list (files stay on disk)
     Clear,
     /// Download a URL now, without the queue
-    Get(DownloadArgs),
+    Get(GetArgs),
     /// Show configuration information
     Config {
         #[command(subcommand)]
@@ -63,6 +64,26 @@ struct DownloadArgs {
     segments: Option<u8>,
 }
 
+/// `dlm get`: the `add` options plus a speed limit.
+#[derive(Args)]
+struct GetArgs {
+    #[command(flatten)]
+    download: DownloadArgs,
+    /// Speed limit, like 500K or 2M (overrides speed_limit in the config)
+    #[arg(long, value_parser = parse_rate)]
+    limit: Option<u64>,
+}
+
+#[derive(Args)]
+struct StartArgs {
+    /// Total speed limit, like 500K or 2M (overrides speed_limit in the config)
+    #[arg(long, value_parser = parse_rate)]
+    limit: Option<u64>,
+    /// Items to download at once, 1-8 (overrides parallel_downloads)
+    #[arg(long, value_parser = clap::value_parser!(u8).range(1..=8))]
+    parallel: Option<u8>,
+}
+
 #[tokio::main]
 async fn main() -> ExitCode {
     let cli = Cli::parse();
@@ -70,7 +91,7 @@ async fn main() -> ExitCode {
         Command::Get(args) => commands::get::run(args).await,
         Command::Add(args) => commands::add::run(args),
         Command::List => commands::list::run(),
-        Command::Start => commands::start::run().await,
+        Command::Start(args) => commands::start::run(args).await,
         Command::Remove { id, delete_file } => commands::remove::run(id, delete_file),
         Command::Clear => commands::clear::run(),
         Command::Config {
@@ -145,6 +166,31 @@ mod tests {
             // ValueValidation (not UnknownArgument) proves the range check fired.
             assert_eq!(err.kind(), ErrorKind::ValueValidation, "--segments {bad}");
             assert_eq!(err.exit_code(), 2);
+        }
+    }
+
+    #[test]
+    fn parses_limit_and_parallel() {
+        let cli =
+            Cli::try_parse_from(["dlm", "start", "--limit", "500K", "--parallel", "3"]).unwrap();
+        let Command::Start(args) = cli.command else {
+            panic!("expected Start")
+        };
+        assert_eq!(args.limit, Some(500 * 1024));
+        assert_eq!(args.parallel, Some(3));
+    }
+
+    #[test]
+    fn rejects_bad_limit() {
+        let err = parse_error(&["dlm", "get", "https://x.test/a", "--limit", "0"]);
+        assert_eq!(err.kind(), ErrorKind::ValueValidation);
+    }
+
+    #[test]
+    fn rejects_parallel_out_of_range() {
+        for bad in ["0", "9"] {
+            let err = parse_error(&["dlm", "start", "--parallel", bad]);
+            assert_eq!(err.kind(), ErrorKind::ValueValidation, "--parallel {bad}");
         }
     }
 

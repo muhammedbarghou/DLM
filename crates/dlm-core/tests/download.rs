@@ -3,6 +3,7 @@ use std::path::PathBuf;
 use dlm_core::config::Config;
 use dlm_core::downloader::{Outcome, download};
 use dlm_core::error::Error;
+use dlm_core::limit::RateLimiter;
 use dlm_core::probe::build_client;
 use dlm_core::progress::ProgressEvent;
 use dlm_core::state::{DownloadItem, DownloadStatus};
@@ -31,6 +32,7 @@ async fn run(item: &mut DownloadItem) -> (Result<Outcome, Error>, Vec<ProgressEv
         &client,
         item,
         &Config::default(),
+        &RateLimiter::unlimited(),
         &tx,
         cancel_rx,
         &mut |_| Ok(()),
@@ -196,6 +198,7 @@ async fn downloads_inside_spawned_task() {
             &client,
             &mut item,
             &Config::default(),
+            &RateLimiter::unlimited(),
             &tx,
             cancel_rx,
             &mut |_| Ok(()),
@@ -235,6 +238,7 @@ async fn cancel_during_probe_returns_paused_without_files() {
             &client,
             &mut item,
             &Config::default(),
+            &RateLimiter::unlimited(),
             &tx,
             cancel_rx,
             &mut |_| Ok(()),
