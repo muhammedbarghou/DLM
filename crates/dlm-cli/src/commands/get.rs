@@ -22,8 +22,11 @@ pub async fn run(args: GetArgs) -> Result<ExitCode> {
     }
     validate_url(&args.url)?;
     let name = super::checked_name(args.name)?;
+    let (headers, cookies) = super::checked_request(&args.headers, &args.cookies)?;
     let output = args.output.unwrap_or_else(|| config.download_dir.clone());
     let mut item = DownloadItem::new(0, args.url, name, output);
+    item.headers = headers;
+    item.cookies = cookies;
 
     let client = build_client(&config)?;
     let (events, rx) = mpsc::unbounded_channel();

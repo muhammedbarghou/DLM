@@ -40,6 +40,10 @@ Options, shared with `dlm add`:
 | `--output DIR` | Folder to save in (default: `~/Downloads`) |
 | `--name NAME` | File name to save as |
 | `--segments N` | Parallel parts, 1–16 (`1` = one stream) |
+| `--header "Name: value"` | Extra request header, for example a token. Repeat for more. |
+| `--cookie "name=value"` | Cookie to send. Repeat for more. |
+
+Headers and cookies are saved with the queue item in `state.json`, which only your user can read. A cookie is not sent on if the server redirects to a different host; other `--header` values are.
 
 `dlm get` also takes `--limit RATE` to cap its speed, like `500K`, `2M` or `1G` (1K = 1024 bytes per second).
 

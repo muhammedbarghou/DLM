@@ -5,16 +5,24 @@ use std::process::ExitCode;
 
 use anyhow::Result;
 use dlm_core::config::Config;
-use dlm_core::state::AppState;
+use dlm_core::state::{AppState, ItemOptions};
 
 use crate::DownloadArgs;
 
 pub fn run(args: DownloadArgs) -> Result<ExitCode> {
     let config = Config::load()?;
     let name = super::checked_name(args.name)?;
+    let (headers, cookies) = super::checked_request(&args.headers, &args.cookies)?;
     let output = resolve_output(args.output, &config.download_dir);
+    let options = ItemOptions {
+        file_name: name,
+        segment_count: args.segments,
+        headers,
+        cookies,
+        sha256: None,
+    };
     let (id, shown) = AppState::modify(&super::state_file()?, |state| {
-        let id = state.add(&args.url, name, output, args.segments)?;
+        let id = state.add_item(&args.url, output, options)?;
         let shown = state
             .items
             .last()

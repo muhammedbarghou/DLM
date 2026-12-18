@@ -62,6 +62,13 @@ struct DownloadArgs {
     /// Number of parallel parts (1-16)
     #[arg(long, value_parser = clap::value_parser!(u8).range(1..=16))]
     segments: Option<u8>,
+    /// Extra request header, like "Authorization: Bearer abc" (repeatable)
+    // Plain strings, checked in the command: clap's own error would print the value.
+    #[arg(long = "header", value_name = "NAME: VALUE")]
+    headers: Vec<String>,
+    /// Cookie to send, like "session=abc" (repeatable)
+    #[arg(long = "cookie", value_name = "NAME=VALUE")]
+    cookies: Vec<String>,
 }
 
 /// `dlm get`: the `add` options plus a speed limit.
@@ -192,6 +199,29 @@ mod tests {
             let err = parse_error(&["dlm", "start", "--parallel", bad]);
             assert_eq!(err.kind(), ErrorKind::ValueValidation, "--parallel {bad}");
         }
+    }
+
+    #[test]
+    fn parses_repeated_headers_and_cookies() {
+        let cli = Cli::try_parse_from([
+            "dlm",
+            "add",
+            "https://x.test/a",
+            "--header",
+            "X-A: 1",
+            "--header",
+            "X-B: 2",
+            "--cookie",
+            "a=1",
+            "--cookie",
+            "b=2",
+        ])
+        .unwrap();
+        let Command::Add(args) = cli.command else {
+            panic!("expected Add")
+        };
+        assert_eq!(args.headers, vec!["X-A: 1", "X-B: 2"]);
+        assert_eq!(args.cookies, vec!["a=1", "b=2"]);
     }
 
     #[test]

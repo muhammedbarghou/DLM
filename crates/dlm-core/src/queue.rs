@@ -4,7 +4,7 @@ use std::path::PathBuf;
 
 use crate::error::{Error, Result};
 use crate::probe::validate_url;
-use crate::state::{AppState, DownloadItem, DownloadStatus};
+use crate::state::{AppState, DownloadItem, DownloadStatus, ItemOptions};
 
 impl AppState {
     /// Adds a URL as `Queued` and returns its new ID. Rejects invalid URLs
@@ -16,10 +16,27 @@ impl AppState {
         output_dir: PathBuf,
         segments: Option<u8>,
     ) -> Result<u32> {
+        let options = ItemOptions {
+            file_name,
+            segment_count: segments,
+            ..ItemOptions::default()
+        };
+        self.add_item(url, output_dir, options)
+    }
+
+    /// Like [`AppState::add`], with every option `dlm add` accepts.
+    pub fn add_item(
+        &mut self,
+        url: &str,
+        output_dir: PathBuf,
+        options: ItemOptions,
+    ) -> Result<u32> {
         validate_url(url)?;
         let id = self.next_id;
-        let mut item = DownloadItem::new(id, url.to_string(), file_name, output_dir);
-        item.segment_count = segments;
+        let mut item = DownloadItem::new(id, url.to_string(), options.file_name, output_dir);
+        item.segment_count = options.segment_count;
+        item.headers = options.headers;
+        item.cookies = options.cookies;
         self.items.push(item);
         self.next_id += 1;
         Ok(id)
@@ -71,6 +88,30 @@ mod tests {
         assert_eq!(add(&mut state, "https://x.test/b"), 2);
         assert_eq!(state.items[1].status, DownloadStatus::Queued);
         assert_eq!(state.next_id, 3);
+    }
+
+    #[test]
+    fn add_item_stores_options() {
+        let mut state = AppState::default();
+        let options = ItemOptions {
+            file_name: Some("a.iso".into()),
+            segment_count: Some(2),
+            headers: vec![("X-Token".into(), "abc".into())],
+            cookies: vec!["a=1".into()],
+            sha256: None,
+        };
+        let id = state
+            .add_item("https://x.test/a", "/tmp".into(), options)
+            .unwrap();
+        let item = &state.items[0];
+        assert_eq!(item.id, id);
+        assert_eq!(item.file_name.as_deref(), Some("a.iso"));
+        assert_eq!(item.segment_count, Some(2));
+        assert_eq!(
+            item.headers,
+            vec![("X-Token".to_string(), "abc".to_string())]
+        );
+        assert_eq!(item.cookies, vec!["a=1".to_string()]);
     }
 
     #[test]

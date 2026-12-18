@@ -7,4 +7,5 @@ pub mod limit;
 pub mod probe;
 pub mod progress;
 pub mod queue;
+pub mod request;
 pub mod state;

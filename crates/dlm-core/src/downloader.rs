@@ -7,7 +7,7 @@ use std::sync::atomic::{AtomicU64, Ordering};
 use std::time::Duration;
 
 use futures::StreamExt;
-use reqwest::header::{CONTENT_RANGE, IF_RANGE, RANGE};
+use reqwest::header::{CONTENT_RANGE, HeaderMap, IF_RANGE, RANGE};
 use reqwest::{Client, StatusCode};
 use tokio::fs::{File, OpenOptions};
 use tokio::io::{AsyncSeekExt, AsyncWriteExt};
@@ -21,6 +21,7 @@ use crate::error::{Error, Result};
 use crate::limit::RateLimiter;
 use crate::probe::{RemoteInfo, check_status, file_name_from_url, probe, validate_url};
 use crate::progress::ProgressEvent;
+use crate::request::build_headers;
 use crate::state::{DownloadItem, DownloadStatus, Segment};
 
 /// Wait before retry number n is n × this.
@@ -191,11 +192,12 @@ async fn run(
     force_fresh: bool,
 ) -> Result<Outcome> {
     let url = validate_url(&item.url)?;
+    let headers = build_headers(&item.headers, &item.cookies)?;
     // Disabled if the sender is dropped: then nothing can cancel.
     let cancelled = async move { cancel.wait_for(|&c| c).await.is_ok() };
     tokio::pin!(cancelled);
     let info = tokio::select! {
-        info = probe(client, &url) => info?,
+        info = probe(client, &url, &headers) => info?,
         true = &mut cancelled => {
             item.status = DownloadStatus::Paused;
             checkpoint(item)?;
@@ -255,7 +257,8 @@ async fn run(
         total: item.total_size,
     });
 
-    let (counters, mut pool) = start_tasks(client, &url, item, &part, config.retries, limiter);
+    let (counters, mut pool) =
+        start_tasks(client, &url, &headers, item, &part, config.retries, limiter);
     // Parts the server turned away as busy (429/503), waiting for a free slot.
     let mut waiting: Vec<usize> = Vec::new();
     // Connections freed while no part was waiting for one.
@@ -362,6 +365,7 @@ async fn sync_to_disk(path: &Path) -> Result<()> {
 fn start_tasks(
     client: &Client,
     url: &Url,
+    headers: &HeaderMap,
     item: &DownloadItem,
     part: &Path,
     retries: u8,
@@ -370,6 +374,7 @@ fn start_tasks(
     let job = Job {
         client: client.clone(),
         url: url.clone(),
+        headers: headers.clone(),
         // If-Range needs a strong validator: a strong ETag, else Last-Modified.
         if_range: item
             .etag
@@ -459,6 +464,8 @@ impl Pool {
 struct Job {
     client: Client,
     url: Url,
+    /// The user's extra headers and cookies.
+    headers: HeaderMap,
     if_range: Option<String>,
     part: PathBuf,
     can_range: bool,
@@ -533,7 +540,10 @@ impl Job {
         offset: u64,
         counter: &AtomicU64,
     ) -> Result<()> {
-        let mut request = self.client.get(self.url.clone());
+        let mut request = self
+            .client
+            .get(self.url.clone())
+            .headers(self.headers.clone());
         if let Some((from, to)) = range {
             request = request.header(RANGE, format!("bytes={from}-{to}"));
             // If the file changed since the probe, the server sends 200 with the

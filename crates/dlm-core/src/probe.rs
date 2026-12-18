@@ -35,11 +35,18 @@ pub fn build_client(config: &Config) -> Result<Client> {
 }
 
 /// Asks the server about `url` with HEAD, or with GET (body not read) when
-/// HEAD fails or is refused.
-pub async fn probe(client: &Client, url: &Url) -> Result<RemoteInfo> {
-    let response = match client.head(url.clone()).send().await {
+/// HEAD fails or is refused. `headers` go with both requests.
+pub async fn probe(client: &Client, url: &Url, headers: &HeaderMap) -> Result<RemoteInfo> {
+    let head = client.head(url.clone()).headers(headers.clone());
+    let response = match head.send().await {
         Ok(r) if r.status().is_success() => r,
-        _ => client.get(url.clone()).send().await?,
+        _ => {
+            client
+                .get(url.clone())
+                .headers(headers.clone())
+                .send()
+                .await?
+        }
     };
     let response = check_status(response)?;
     Ok(remote_info(response.headers()))

@@ -35,6 +35,9 @@ pub enum Error {
     },
     #[error("no download with ID {0}")]
     NotFound(u32),
+    /// Names the header or cookie, never its value.
+    #[error("invalid --header or --cookie: {0}")]
+    InvalidHeader(String),
     #[error("server ignored the byte range request")]
     RangeIgnored,
 }
