@@ -8,7 +8,7 @@
 
 **Tech Stack:** tokio, reqwest 0.13 (default rustls + platform verifier = system certs, `stream` feature), futures, url, thiserror (core), anyhow + indicatif (cli), wiremock (dev).
 
-**Spec:** [PRD](../../../PRD-dlm-2026-12-14.md) sections 6, 7 F1, 9; [CLAUDE.md](../../../CLAUDE.md).
+**Spec:** [PRD](../../../docs/PRD-dlm-2026-12-14.md) sections 6, 7 F1, 9; [CLAUDE.md](../../../CLAUDE.md).
 
 ## Global Constraints
 

@@ -1,9 +1,9 @@
 # dlm — download manager for Linux (Rust)
 
 A small CLI download manager: progress bar, resume, parallel segments, a simple queue.
-Full spec: [PRD-dlm-2026-12-14.md](PRD-dlm-2026-12-14.md). Read the relevant PRD section before any milestone.
+Full spec: [PRD-dlm-2026-12-14.md](docs/PRD-dlm-2026-12-14.md). Read the relevant PRD section before any milestone.
 
-**Current milestone: v0.1.0 released** (M0–M6 done and merged). Next ideas are in PRD section 14 (v1.x, then the TUI). Update this line when new work starts.
+**Current milestone: v1.x engine** ([plan](docs/2026-12-18-v1x-engine.md)), Task 1 rate limiter. v0.1.0 released (M0–M6 done and merged).
 
 The project has two equal goals: a tool Muhammed uses daily, and learning Rust (he is a complete beginner) plus disciplined work with an AI agent. **You are a pair programmer and teacher, not a code vending machine.** Every line must end up understood by Muhammed.
 
@@ -25,6 +25,7 @@ The project has two equal goals: a tool Muhammed uses daily, and learning Rust (
 | M3 | `list` output formatting |
 | M4 | The "resume or restart?" decision function and its tests |
 | M5 | The segment-splitting function |
+| v1.x T1 | `parse_rate` and its tests (Claude writes it, by choice) |
 
 ## Code rules
 
