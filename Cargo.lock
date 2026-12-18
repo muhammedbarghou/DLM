@@ -610,6 +610,7 @@ dependencies = [
  "indicatif",
  "ratatui",
  "tokio",
+ "wiremock",
 ]
 
 [[package]]

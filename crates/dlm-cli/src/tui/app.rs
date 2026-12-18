@@ -5,6 +5,7 @@ use std::time::Instant;
 
 use dlm_core::progress::{ItemResult, ProgressEvent, QueueEvent};
 use dlm_core::state::{AppState, DownloadStatus};
+use ratatui::crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
 
 use super::speed::SpeedMeter;
 
@@ -28,6 +29,20 @@ pub enum Mode {
     Normal,
     /// Typing a URL to add; holds the text so far.
     AddUrl(String),
+}
+
+/// What a key asks for. The model decides; the session carries it out.
+#[derive(Debug, Clone, PartialEq)]
+pub enum Action {
+    None,
+    Start,
+    Pause,
+    Quit,
+    /// Quit, but first pause the running queue and wait until it is saved.
+    QuitAfterPause,
+    Add(String),
+    Remove(u32),
+    Clear,
 }
 
 /// The TUI's whole state. Drawing reads it; keys and queue events change it.
@@ -133,6 +148,36 @@ impl App {
         }
     }
 
+    /// Turns a key press into an action, moving the selection itself.
+    pub fn handle_key(&mut self, key: KeyEvent) -> Action {
+        let ctrl_c =
+            key.code == KeyCode::Char('c') && key.modifiers.contains(KeyModifiers::CONTROL);
+        match key.code {
+            _ if ctrl_c => self.quit(),
+            KeyCode::Char('q') => self.quit(),
+            KeyCode::Char('s') if self.running => Action::Pause,
+            KeyCode::Char('s') => Action::Start,
+            KeyCode::Up | KeyCode::Char('k') => {
+                self.select_prev();
+                Action::None
+            }
+            KeyCode::Down | KeyCode::Char('j') => {
+                self.select_next();
+                Action::None
+            }
+            _ => Action::None,
+        }
+    }
+
+    /// Quitting while downloads run pauses them first, so nothing is lost.
+    fn quit(&self) -> Action {
+        if self.running {
+            Action::QuitAfterPause
+        } else {
+            Action::Quit
+        }
+    }
+
     pub fn select_next(&mut self) {
         if self.selected + 1 < self.rows.len() {
             self.selected += 1;
@@ -149,6 +194,7 @@ mod tests {
     use super::*;
     use dlm_core::progress::{ItemResult, ProgressEvent, QueueEvent};
     use dlm_core::state::{AppState, DownloadItem, DownloadStatus, Segment};
+    use ratatui::crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
     use std::time::Instant;
 
     fn item(id: u32, name: &str, downloaded: u64, status: DownloadStatus) -> DownloadItem {
@@ -175,6 +221,60 @@ mod tests {
             items,
             ..AppState::default()
         }
+    }
+
+    fn key(code: KeyCode) -> KeyEvent {
+        KeyEvent::new(code, KeyModifiers::NONE)
+    }
+
+    fn two_rows() -> App {
+        let mut app = App::default();
+        app.reload(&state(vec![
+            item(1, "a", 0, DownloadStatus::Queued),
+            item(2, "b", 0, DownloadStatus::Queued),
+        ]));
+        app
+    }
+
+    #[test]
+    fn s_starts_when_idle_and_pauses_when_running() {
+        let mut app = App::default();
+        assert_eq!(app.handle_key(key(KeyCode::Char('s'))), Action::Start);
+        app.running = true;
+        assert_eq!(app.handle_key(key(KeyCode::Char('s'))), Action::Pause);
+    }
+
+    #[test]
+    fn q_quits_or_pauses_first() {
+        let mut app = App::default();
+        assert_eq!(app.handle_key(key(KeyCode::Char('q'))), Action::Quit);
+        app.running = true;
+        assert_eq!(
+            app.handle_key(key(KeyCode::Char('q'))),
+            Action::QuitAfterPause
+        );
+    }
+
+    #[test]
+    fn ctrl_c_behaves_like_q() {
+        let ctrl_c = KeyEvent::new(KeyCode::Char('c'), KeyModifiers::CONTROL);
+        let mut app = App::default();
+        assert_eq!(app.handle_key(ctrl_c), Action::Quit);
+        app.running = true;
+        assert_eq!(app.handle_key(ctrl_c), Action::QuitAfterPause);
+    }
+
+    #[test]
+    fn arrows_and_jk_move_selection() {
+        let mut app = two_rows();
+        assert_eq!(app.handle_key(key(KeyCode::Down)), Action::None);
+        assert_eq!(app.selected, 1);
+        app.handle_key(key(KeyCode::Up));
+        assert_eq!(app.selected, 0);
+        app.handle_key(key(KeyCode::Char('j')));
+        assert_eq!(app.selected, 1);
+        app.handle_key(key(KeyCode::Char('k')));
+        assert_eq!(app.selected, 0);
     }
 
     fn item_event(id: u32, event: ProgressEvent) -> QueueEvent {
