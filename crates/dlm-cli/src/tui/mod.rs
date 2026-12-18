@@ -11,11 +11,12 @@ use std::time::{Duration, Instant};
 
 use anyhow::Result;
 use dlm_core::config::Config;
+use dlm_core::error::Error;
 use dlm_core::limit::RateLimiter;
-use dlm_core::probe::build_client;
+use dlm_core::probe::{build_client, validate_url};
 use dlm_core::progress::QueueEvent;
 use dlm_core::runner::{QueueSummary, RunOptions, run_queue};
-use dlm_core::state::{AppState, try_lock};
+use dlm_core::state::{AppState, DownloadStatus, ItemOptions, try_lock};
 use ratatui::DefaultTerminal;
 use ratatui::crossterm::event::{self, Event, KeyEvent, KeyEventKind};
 use tokio::sync::{mpsc, watch};
@@ -128,8 +129,9 @@ impl Session {
                 self.wait_until_idle().await?;
                 return Ok(true);
             }
-            // shortcut: add, remove and clear arrive with the TUI plan's Task 5.
-            Action::Add(_) | Action::Remove(_) | Action::Clear => {}
+            Action::Add(url) => self.add(&url),
+            Action::Remove(id) => self.remove(id),
+            Action::Clear => self.clear(),
         }
         Ok(false)
     }
@@ -165,6 +167,48 @@ impl Session {
         self.app.running = true;
         self.app.status_line = None;
         Ok(())
+    }
+
+    /// Queues `url` into the configured download folder. A bad URL is
+    /// reported in the status line and nothing is saved.
+    fn add(&mut self, url: &str) {
+        if let Err(e) = validate_url(url) {
+            self.app.status_line = Some(e.to_string());
+            return;
+        }
+        let output = crate::commands::add::resolve_output(None, &self.config.download_dir);
+        let added = AppState::modify(&self.state_path, |state| {
+            state.add_item(url, output, ItemOptions::default())
+        });
+        self.report(added.map(|id| format!("Added #{id}")));
+    }
+
+    /// Takes item `id` out of the queue; its files stay on disk. Refused
+    /// while it downloads, here or in a `dlm start` elsewhere.
+    fn remove(&mut self, id: u32) {
+        let lock_path = &self.lock_path;
+        let removed = AppState::modify(&self.state_path, |state| {
+            let index = state.index_of(id).ok_or(Error::NotFound(id))?;
+            // A `Downloading` item with nobody holding the lock was left by a crash.
+            if state.items[index].status == DownloadStatus::Downloading
+                && try_lock(lock_path)?.is_none()
+            {
+                return Err(Error::Busy(format!("#{id} is downloading; pause first")));
+            }
+            state.remove(id)
+        });
+        self.report(removed.map(|item| format!("Removed #{id}  {}", item.display_name())));
+    }
+
+    fn clear(&mut self) {
+        let cleared = AppState::modify(&self.state_path, |state| Ok(state.clear_completed()));
+        self.report(cleared.map(|n| format!("Removed {n} completed")));
+    }
+
+    /// Shows how a change went, and the queue as it is now.
+    fn report(&mut self, result: dlm_core::error::Result<String>) {
+        self.app.status_line = Some(result.unwrap_or_else(|e| e.to_string()));
+        self.reload();
     }
 
     fn pause(&mut self) {
@@ -356,6 +400,94 @@ mod tests {
         let status = session.app.status_line.clone().unwrap_or_default();
         assert!(status.contains("another dlm start is running"), "{status}");
         assert_eq!(statuses(&state), vec![DownloadStatus::Queued; 2]);
+    }
+
+    fn set_status(state: &Path, id: u32, status: DownloadStatus) {
+        AppState::modify(state, |s| {
+            let index = s.index_of(id).unwrap();
+            s.items[index].status = status;
+            Ok(())
+        })
+        .unwrap();
+    }
+
+    #[tokio::test]
+    async fn add_invalid_url_shows_message_and_saves_nothing() {
+        let (_server, dir, state) = slow_queue("add-bad").await;
+        let mut session = session(&dir, &state);
+        session
+            .perform(Action::Add("ftp://x.test/a".into()))
+            .await
+            .unwrap();
+        let status = session.app.status_line.clone().unwrap_or_default();
+        assert!(status.contains("invalid URL"), "{status}");
+        assert_eq!(AppState::load(&state).unwrap().items.len(), 2);
+    }
+
+    #[tokio::test]
+    async fn add_valid_url_appears_in_rows() {
+        let (_server, dir, state) = slow_queue("add-ok").await;
+        let mut session = session(&dir, &state);
+        session
+            .perform(Action::Add("https://x.test/new.iso".into()))
+            .await
+            .unwrap();
+        let saved = AppState::load(&state).unwrap();
+        assert_eq!(saved.items.len(), 3);
+        assert_eq!(saved.items[2].output_dir, Config::default().download_dir);
+        assert_eq!(session.app.rows.len(), 3);
+        assert_eq!(session.app.rows[2].name, "new.iso");
+        assert!(
+            session
+                .app
+                .status_line
+                .as_deref()
+                .unwrap_or("")
+                .contains("Added #3")
+        );
+    }
+
+    #[tokio::test]
+    async fn remove_refused_while_downloading() {
+        let (_server, dir, state) = slow_queue("remove-busy").await;
+        set_status(&state, 2, DownloadStatus::Downloading);
+        // Another `dlm start` is downloading it.
+        let _other = try_lock(&dir.join("dlm.lock")).unwrap().unwrap();
+        let mut session = session(&dir, &state);
+        session.perform(Action::Remove(2)).await.unwrap();
+        let status = session.app.status_line.clone().unwrap_or_default();
+        assert!(
+            status.contains("#2 is downloading; pause first"),
+            "{status}"
+        );
+        assert_eq!(AppState::load(&state).unwrap().items.len(), 2);
+
+        // Idle items go, and their files are never touched.
+        session.perform(Action::Remove(1)).await.unwrap();
+        let saved = AppState::load(&state).unwrap();
+        assert_eq!(
+            saved.items.iter().map(|i| i.id).collect::<Vec<_>>(),
+            vec![2]
+        );
+        assert_eq!(session.app.rows.len(), 1);
+    }
+
+    #[tokio::test]
+    async fn clear_removes_completed_only() {
+        let (_server, dir, state) = slow_queue("clear").await;
+        set_status(&state, 1, DownloadStatus::Completed);
+        let mut session = session(&dir, &state);
+        session.perform(Action::Clear).await.unwrap();
+        let saved = AppState::load(&state).unwrap();
+        assert_eq!(
+            saved.items.iter().map(|i| i.id).collect::<Vec<_>>(),
+            vec![2]
+        );
+        assert_eq!(
+            session.app.status_line.as_deref(),
+            Some("Removed 1 completed")
+        );
+        assert_eq!(session.app.rows.len(), 1);
     }
 
     #[tokio::test]

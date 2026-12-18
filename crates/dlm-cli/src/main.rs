@@ -1,6 +1,4 @@
 mod commands;
-// shortcut: model parts are built before the loop uses them; remove when the TUI plan's Task 5 lands.
-#[allow(dead_code)]
 mod tui;
 mod ui;
 

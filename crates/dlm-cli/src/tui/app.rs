@@ -152,9 +152,46 @@ impl App {
     pub fn handle_key(&mut self, key: KeyEvent) -> Action {
         let ctrl_c =
             key.code == KeyCode::Char('c') && key.modifiers.contains(KeyModifiers::CONTROL);
+        if ctrl_c {
+            return self.quit();
+        }
+        if let Mode::AddUrl(url) = &mut self.mode {
+            return match key.code {
+                KeyCode::Char(c) => {
+                    url.push(c);
+                    Action::None
+                }
+                KeyCode::Backspace => {
+                    url.pop();
+                    Action::None
+                }
+                KeyCode::Enter => {
+                    let url = url.trim().to_string();
+                    self.mode = Mode::Normal;
+                    if url.is_empty() {
+                        Action::None
+                    } else {
+                        Action::Add(url)
+                    }
+                }
+                KeyCode::Esc => {
+                    self.mode = Mode::Normal;
+                    Action::None
+                }
+                _ => Action::None,
+            };
+        }
         match key.code {
-            _ if ctrl_c => self.quit(),
             KeyCode::Char('q') => self.quit(),
+            KeyCode::Char('a') => {
+                self.mode = Mode::AddUrl(String::new());
+                Action::None
+            }
+            KeyCode::Char('d') => self
+                .rows
+                .get(self.selected)
+                .map_or(Action::None, |row| Action::Remove(row.id)),
+            KeyCode::Char('c') => Action::Clear,
             KeyCode::Char('s') if self.running => Action::Pause,
             KeyCode::Char('s') => Action::Start,
             KeyCode::Up | KeyCode::Char('k') => {
@@ -275,6 +312,63 @@ mod tests {
         assert_eq!(app.selected, 1);
         app.handle_key(key(KeyCode::Char('k')));
         assert_eq!(app.selected, 0);
+    }
+
+    fn type_text(app: &mut App, text: &str) {
+        for c in text.chars() {
+            assert_eq!(app.handle_key(key(KeyCode::Char(c))), Action::None);
+        }
+    }
+
+    #[test]
+    fn add_mode_typing_and_enter() {
+        let mut app = App::default();
+        assert_eq!(app.handle_key(key(KeyCode::Char('a'))), Action::None);
+        assert_eq!(app.mode, Mode::AddUrl(String::new()));
+        // Letters that are keys in normal mode are just text here.
+        type_text(&mut app, "https://x.test/qsadjk");
+        assert_eq!(app.mode, Mode::AddUrl("https://x.test/qsadjk".into()));
+        assert_eq!(
+            app.handle_key(key(KeyCode::Enter)),
+            Action::Add("https://x.test/qsadjk".into())
+        );
+        assert_eq!(app.mode, Mode::Normal);
+    }
+
+    #[test]
+    fn esc_cancels_add() {
+        let mut app = App::default();
+        app.handle_key(key(KeyCode::Char('a')));
+        type_text(&mut app, "https://x");
+        assert_eq!(app.handle_key(key(KeyCode::Esc)), Action::None);
+        assert_eq!(app.mode, Mode::Normal);
+        // Enter on an empty line adds nothing.
+        app.handle_key(key(KeyCode::Char('a')));
+        assert_eq!(app.handle_key(key(KeyCode::Enter)), Action::None);
+        assert_eq!(app.mode, Mode::Normal);
+    }
+
+    #[test]
+    fn backspace_edits_url() {
+        let mut app = App::default();
+        app.handle_key(key(KeyCode::Char('a')));
+        type_text(&mut app, "abcd");
+        app.handle_key(key(KeyCode::Backspace));
+        app.handle_key(key(KeyCode::Backspace));
+        assert_eq!(app.mode, Mode::AddUrl("ab".into()));
+    }
+
+    #[test]
+    fn d_and_c_return_actions() {
+        let mut app = two_rows();
+        app.select_next();
+        assert_eq!(app.handle_key(key(KeyCode::Char('d'))), Action::Remove(2));
+        assert_eq!(app.handle_key(key(KeyCode::Char('c'))), Action::Clear);
+        // Nothing to remove in an empty queue.
+        assert_eq!(
+            App::default().handle_key(key(KeyCode::Char('d'))),
+            Action::None
+        );
     }
 
     fn item_event(id: u32, event: ProgressEvent) -> QueueEvent {
