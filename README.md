@@ -9,21 +9,32 @@ A small, fast command-line download manager for Linux, written in Rust.
 
 ## Install
 
-You need Rust ([rustup.rs](https://rustup.rs)).
+**With Rust** ([rustup.rs](https://rustup.rs)), from crates.io:
+
+```bash
+cargo install dlm-cli
+```
+
+This installs the `dlm` command into `~/.cargo/bin`.
+
+**Without Rust**, download the prebuilt binary for 64-bit Linux (it runs on any distribution), check it, and put it on your `PATH`:
+
+```bash
+curl -LO https://github.com/muhammedbarghou/DLM/releases/latest/download/dlm-x86_64-unknown-linux-musl.tar.gz
+curl -LO https://github.com/muhammedbarghou/DLM/releases/latest/download/dlm-x86_64-unknown-linux-musl.tar.gz.sha256
+sha256sum -c dlm-x86_64-unknown-linux-musl.tar.gz.sha256
+tar xzf dlm-x86_64-unknown-linux-musl.tar.gz && install -Dm755 dlm ~/.local/bin/dlm
+```
+
+`install -D` creates `~/.local/bin` if it is missing. If `dlm` is not found afterwards, add `~/.local/bin` to your `PATH`.
+
+**Latest code** from GitHub:
 
 ```bash
 cargo install --git https://github.com/muhammedbarghou/DLM dlm-cli
 ```
 
-This installs the `dlm` command into `~/.cargo/bin`.
-
-To build from a clone instead:
-
-```bash
-cargo build --release
-```
-
-The program is then at `target/release/dlm`.
+Or build from a clone with `cargo build --release`; the program is then at `target/release/dlm`.
 
 ## Usage
 
@@ -32,6 +43,8 @@ The program is then at `target/release/dlm`.
 ```bash
 dlm get https://example.com/ubuntu.iso
 ```
+
+Put a URL in single quotes when it contains `&` or `?` (`dlm get 'https://…?a=1&b=2'`). Otherwise the shell splits it at each `&` and dlm only gets the first piece.
 
 Options, shared with `dlm add`:
 
@@ -160,6 +173,18 @@ cargo test
 ```
 
 The tests use a local fake server and need no internet. CI runs these checks and `cargo audit` on every push.
+
+## Releasing
+
+1. Bump `version` in `[workspace.package]` in `Cargo.toml`, and the `dlm-core` version on the dependency line in `crates/dlm-cli/Cargo.toml`, to the same new version.
+2. Merge that change into `main`.
+3. Tag it and push the tag:
+
+   ```bash
+   git tag vX.Y.Z && git push origin vX.Y.Z
+   ```
+
+The `release.yml` workflow then checks that the tag matches the version, runs the same checks as CI, publishes `dlm-core` and then `dlm-cli` to crates.io, builds the Linux binary, and creates the GitHub Release.
 
 ## License
 
