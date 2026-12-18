@@ -42,6 +42,8 @@ pub struct App {
     /// A message for the user, shown above the key list.
     pub status_line: Option<String>,
     pub mode: Mode,
+    /// Total speed limit in bytes per second, shown in the title.
+    pub limit: Option<u64>,
     /// Speed of each running item, by ID.
     pub speeds: HashMap<u32, SpeedMeter>,
 }
