@@ -19,7 +19,7 @@ pub fn run(args: DownloadArgs) -> Result<ExitCode> {
         segment_count: args.segments,
         headers,
         cookies,
-        sha256: None,
+        sha256: args.sha256,
     };
     let (id, shown) = AppState::modify(&super::state_file()?, |state| {
         let id = state.add_item(&args.url, output, options)?;
@@ -44,6 +44,19 @@ pub fn resolve_output(output: Option<PathBuf>, default: &Path) -> PathBuf {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn add_rejects_bad_checksum_before_saving() {
+        use clap::Parser;
+        // Rejected while parsing the command line, before `run` touches the state.
+        let err =
+            match crate::Cli::try_parse_from(["dlm", "add", "https://x.test/a", "--sha256", "xyz"])
+            {
+                Ok(_) => panic!("expected --sha256 xyz to be rejected"),
+                Err(err) => err,
+            };
+        assert_eq!(err.kind(), clap::error::ErrorKind::ValueValidation);
+    }
 
     #[test]
     fn add_stores_absolute_output() {

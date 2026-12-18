@@ -38,6 +38,13 @@ pub enum Error {
     /// Names the header or cookie, never its value.
     #[error("invalid --header or --cookie: {0}")]
     InvalidHeader(String),
+    #[error("invalid --sha256: {0}")]
+    InvalidChecksum(String),
+    #[error(
+        "checksum mismatch: expected {expected}, got {actual} \
+         (the file was deleted; run dlm start to download it again)"
+    )]
+    ChecksumMismatch { expected: String, actual: String },
     #[error("server ignored the byte range request")]
     RangeIgnored,
 }

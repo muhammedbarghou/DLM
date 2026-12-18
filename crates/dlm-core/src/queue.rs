@@ -37,6 +37,7 @@ impl AppState {
         item.segment_count = options.segment_count;
         item.headers = options.headers;
         item.cookies = options.cookies;
+        item.sha256 = options.sha256;
         self.items.push(item);
         self.next_id += 1;
         Ok(id)

@@ -42,6 +42,7 @@ Options, shared with `dlm add`:
 | `--segments N` | Parallel parts, 1–16 (`1` = one stream) |
 | `--header "Name: value"` | Extra request header, for example a token. Repeat for more. |
 | `--cookie "name=value"` | Cookie to send. Repeat for more. |
+| `--sha256 HEX` | Expected SHA-256 of the file. If the finished file doesn't match, it is deleted and the download fails; `dlm start` then downloads it again from the start. |
 
 Headers and cookies are saved with the queue item in `state.json`, which only your user can read. A cookie is not sent on if the server redirects to a different host; other `--header` values are.
 

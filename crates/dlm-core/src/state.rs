@@ -213,6 +213,9 @@ pub struct DownloadItem {
     /// Cookies, each `name=value`, from `--cookie`.
     #[serde(default)]
     pub cookies: Vec<String>,
+    /// Expected SHA-256 (64 lower-case hex digits), from `--sha256`.
+    #[serde(default)]
+    pub sha256: Option<String>,
 }
 
 /// What `dlm add` can set on a new item besides its URL and folder.
@@ -247,6 +250,7 @@ impl DownloadItem {
             segment_count: None,
             headers: Vec::new(),
             cookies: Vec::new(),
+            sha256: None,
         }
     }
 

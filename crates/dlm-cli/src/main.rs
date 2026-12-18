@@ -5,6 +5,7 @@ use std::path::PathBuf;
 use std::process::ExitCode;
 
 use clap::{Args, Parser, Subcommand};
+use dlm_core::checksum::parse_sha256;
 use dlm_core::limit::parse_rate;
 
 /// A simple download manager for Linux.
@@ -69,6 +70,9 @@ struct DownloadArgs {
     /// Cookie to send, like "session=abc" (repeatable)
     #[arg(long = "cookie", value_name = "NAME=VALUE")]
     cookies: Vec<String>,
+    /// Expected SHA-256 of the file; checked when the download finishes
+    #[arg(long, value_name = "HEX", value_parser = parse_sha256)]
+    sha256: Option<String>,
 }
 
 /// `dlm get`: the `add` options plus a speed limit.

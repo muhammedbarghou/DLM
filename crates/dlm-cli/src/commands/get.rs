@@ -27,6 +27,7 @@ pub async fn run(args: GetArgs) -> Result<ExitCode> {
     let mut item = DownloadItem::new(0, args.url, name, output);
     item.headers = headers;
     item.cookies = cookies;
+    item.sha256 = args.sha256;
 
     let client = build_client(&config)?;
     let (events, rx) = mpsc::unbounded_channel();

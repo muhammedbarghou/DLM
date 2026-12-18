@@ -16,6 +16,7 @@ use tokio::sync::watch;
 use tokio::task::JoinSet;
 use url::Url;
 
+use crate::checksum::sha256_file;
 use crate::config::Config;
 use crate::error::{Error, Result};
 use crate::limit::RateLimiter;
@@ -342,6 +343,17 @@ async fn run(
             std::io::ErrorKind::UnexpectedEof,
             "the server closed the connection before the file was complete",
         )));
+    }
+    if let Some(expected) = item.sha256.clone() {
+        let _ = events.send(ProgressEvent::Verifying);
+        let actual = sha256_file(&part).await?;
+        if actual != expected {
+            // The bytes are wrong somewhere: keeping them would only resume
+            // into the same bad file, so the next run starts from zero.
+            tokio::fs::remove_file(&part).await?;
+            item.segments.clear();
+            return Err(Error::ChecksumMismatch { expected, actual });
+        }
     }
     let target = unique_path(&item.output_dir, &name);
     tokio::fs::rename(&part, &target).await?;

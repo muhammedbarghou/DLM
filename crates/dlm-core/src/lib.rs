@@ -1,5 +1,6 @@
 //! Download engine for dlm. Never prints; reports progress through events.
 
+pub mod checksum;
 pub mod config;
 pub mod downloader;
 pub mod error;
