@@ -4,7 +4,7 @@ use std::collections::HashSet;
 use std::process::ExitCode;
 use std::time::Duration;
 
-use anyhow::{Result, ensure};
+use anyhow::Result;
 use dlm_core::follow::changes;
 use dlm_core::lock::{LockKind, lock_holder};
 use dlm_core::state::{AppState, DownloadItem, DownloadStatus};
@@ -24,10 +24,7 @@ enum End {
 }
 
 pub async fn run(args: StartArgs) -> Result<ExitCode> {
-    ensure!(
-        args.limit.is_none() && args.parallel.is_none(),
-        "the daemon is running: set speed_limit or parallel_downloads in the config file and restart it"
-    );
+    super::reject_overrides(args.limit, args.parallel)?;
     let path = super::state_file()?;
     let lock_path = super::start_lock_path(&path);
     // As without the daemon, `dlm start` gives failed items another try.

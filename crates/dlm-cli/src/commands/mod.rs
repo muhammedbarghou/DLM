@@ -13,7 +13,7 @@ pub mod start;
 use std::fs::File;
 use std::path::{Path, PathBuf};
 
-use anyhow::{Context, Result, bail};
+use anyhow::{Context, Result, bail, ensure};
 use dlm_core::lock::{LockKind, lock_holder, take_lock};
 use dlm_core::probe::sanitize_file_name;
 use dlm_core::request::{parse_cookie, parse_header};
@@ -49,6 +49,15 @@ pub async fn take_queue_lock(state_file: &Path, kind: LockKind) -> Result<File> 
         Some(LockKind::Tui) => bail!("`dlm tui` is downloading the queue; close it first"),
         Some(LockKind::Start) | None => bail!("another `dlm start` is already running"),
     }
+}
+
+/// `--limit` and `--parallel` would do nothing while the daemon downloads.
+pub fn reject_overrides(limit: Option<u64>, parallel: Option<u8>) -> Result<()> {
+    ensure!(
+        limit.is_none() && parallel.is_none(),
+        "the daemon is running: set speed_limit or parallel_downloads in the config file and restart it"
+    );
+    Ok(())
 }
 
 /// Whether a `dlm start`, `dlm tui` or `dlm daemon` is downloading the queue right now.

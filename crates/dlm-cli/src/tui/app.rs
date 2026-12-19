@@ -19,6 +19,8 @@ pub struct Row {
     pub total: Option<u64>,
     /// Checking the SHA-256 after the last byte.
     pub verifying: bool,
+    /// Paused by the user, until they resume it.
+    pub held: bool,
     pub error: Option<String>,
 }
 
@@ -43,6 +45,12 @@ pub enum Action {
     Add(String),
     Remove(u32),
     Clear,
+    /// Pause one item, or let it download again.
+    Hold(u32),
+    Release(u32),
+    /// The same for the whole queue, while the daemon runs it.
+    HoldAll,
+    ReleaseAll,
 }
 
 /// The TUI's whole state. Drawing reads it; keys and queue events change it.
@@ -54,6 +62,8 @@ pub struct App {
     pub selected: usize,
     /// The queue runner is working.
     pub running: bool,
+    /// The daemon runs the queue; this TUI only shows it.
+    pub daemon: bool,
     /// A message for the user, shown above the key list.
     pub status_line: Option<String>,
     pub mode: Mode,
@@ -78,9 +88,10 @@ impl App {
                     id: item.id,
                     name: item.display_name(),
                     status: item.status,
-                    downloaded: item.downloaded(),
+                    downloaded: item.bytes_done(),
                     total: item.total_size,
-                    verifying: false,
+                    verifying: item.is_verifying(),
+                    held: item.held,
                     error: item.error_message.clone(),
                 };
                 let live = self
@@ -99,6 +110,21 @@ impl App {
         self.selected = selected_id
             .and_then(|id| self.rows.iter().position(|r| r.id == id))
             .unwrap_or_else(|| self.selected.min(self.rows.len().saturating_sub(1)));
+    }
+
+    /// Measures the speed of items another process downloads, from the rows
+    /// as reloaded at time `at`. Unchanged rows count too: a stalled
+    /// download's speed must drop.
+    pub fn follow(&mut self, at: Instant) {
+        let rows = self.rows.iter();
+        let running: HashMap<u32, u64> = rows
+            .filter(|r| r.status == DownloadStatus::Downloading)
+            .map(|r| (r.id, r.downloaded))
+            .collect();
+        self.speeds.retain(|id, _| running.contains_key(id));
+        for (id, downloaded) in running {
+            self.speeds.entry(id).or_default().record(at, downloaded);
+        }
     }
 
     /// Takes in one event from the queue runner; `at` is when it arrived.
@@ -192,6 +218,8 @@ impl App {
                 .get(self.selected)
                 .map_or(Action::None, |row| Action::Remove(row.id)),
             KeyCode::Char('c') => Action::Clear,
+            KeyCode::Char('p') => self.toggle_selected(),
+            KeyCode::Char('s') if self.daemon => self.toggle_all(),
             KeyCode::Char('s') if self.running => Action::Pause,
             KeyCode::Char('s') => Action::Start,
             KeyCode::Up | KeyCode::Char('k') => {
@@ -206,7 +234,35 @@ impl App {
         }
     }
 
-    /// Quitting while downloads run pauses them first, so nothing is lost.
+    /// Pauses the selected item, or resumes it if it is paused or failed.
+    fn toggle_selected(&self) -> Action {
+        match self.rows.get(self.selected) {
+            Some(row) if row.status == DownloadStatus::Completed => Action::None,
+            Some(row) if row.held || row.status == DownloadStatus::Failed => {
+                Action::Release(row.id)
+            }
+            Some(row) => Action::Hold(row.id),
+            None => Action::None,
+        }
+    }
+
+    /// Pauses the daemon's whole queue, or resumes it if all of it is paused.
+    fn toggle_all(&self) -> Action {
+        let mut unfinished = self
+            .rows
+            .iter()
+            .filter(|r| r.status != DownloadStatus::Completed)
+            .peekable();
+        if unfinished.peek().is_none() {
+            Action::None
+        } else if unfinished.all(|r| r.held) {
+            Action::ReleaseAll
+        } else {
+            Action::HoldAll
+        }
+    }
+
+    /// Quitting while downloads run here pauses them first, so nothing is lost.
     fn quit(&self) -> Action {
         if self.running {
             Action::QuitAfterPause
@@ -232,7 +288,7 @@ mod tests {
     use dlm_core::progress::{ItemResult, ProgressEvent, QueueEvent};
     use dlm_core::state::{AppState, DownloadItem, DownloadStatus, Segment};
     use ratatui::crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
-    use std::time::Instant;
+    use std::time::{Duration, Instant};
 
     fn item(id: u32, name: &str, downloaded: u64, status: DownloadStatus) -> DownloadItem {
         let mut item = DownloadItem::new(
@@ -508,5 +564,105 @@ mod tests {
         // The state file was saved a moment earlier and is behind.
         app.reload(&state(vec![item(1, "a", 100, DownloadStatus::Downloading)]));
         assert_eq!(app.rows[0].downloaded, 500);
+    }
+
+    #[test]
+    fn p_holds_then_releases_selected() {
+        let mut app = App::default();
+        let p = key(KeyCode::Char('p'));
+        assert_eq!(app.handle_key(p), Action::None, "empty queue");
+        for (status, held, expected) in [
+            (DownloadStatus::Queued, false, Action::Hold(1)),
+            (DownloadStatus::Downloading, false, Action::Hold(1)),
+            (DownloadStatus::Paused, false, Action::Hold(1)),
+            (DownloadStatus::Paused, true, Action::Release(1)),
+            (DownloadStatus::Downloading, true, Action::Release(1)),
+            (DownloadStatus::Failed, false, Action::Release(1)),
+            (DownloadStatus::Completed, false, Action::None),
+            (DownloadStatus::Completed, true, Action::None),
+        ] {
+            let mut item = item(1, "a", 0, status);
+            item.held = held;
+            app.reload(&state(vec![item]));
+            assert_eq!(app.handle_key(p), expected, "{status:?}, held: {held}");
+        }
+    }
+
+    #[test]
+    fn s_with_daemon_pauses_all_then_resumes_all() {
+        let mut items = vec![
+            item(1, "a", 100, DownloadStatus::Completed),
+            item(2, "b", 0, DownloadStatus::Paused),
+            item(3, "c", 0, DownloadStatus::Queued),
+        ];
+        items[1].held = true;
+        let mut app = App {
+            daemon: true,
+            ..App::default()
+        };
+        let s = key(KeyCode::Char('s'));
+        assert_eq!(app.handle_key(s), Action::None, "empty queue");
+        app.reload(&state(items.clone()));
+        assert_eq!(app.handle_key(s), Action::HoldAll, "#3 still runs");
+        items[2].held = true;
+        app.reload(&state(items));
+        assert_eq!(app.handle_key(s), Action::ReleaseAll);
+    }
+
+    #[test]
+    fn q_with_daemon_just_quits() {
+        let mut app = App {
+            daemon: true,
+            ..App::default()
+        };
+        app.reload(&state(vec![item(1, "a", 10, DownloadStatus::Downloading)]));
+        assert_eq!(app.handle_key(key(KeyCode::Char('q'))), Action::Quit);
+    }
+
+    #[test]
+    fn reload_shows_received_bytes_and_verifying() {
+        let mut unknown_size = item(1, "a", 0, DownloadStatus::Downloading);
+        unknown_size.total_size = None;
+        unknown_size.segments.clear();
+        unknown_size.received = 70;
+        let mut checking = item(2, "b", 1000, DownloadStatus::Downloading);
+        checking.sha256 = Some("00".into());
+        let mut app = App::default();
+        app.reload(&state(vec![unknown_size, checking]));
+        assert_eq!(app.rows[0].downloaded, 70);
+        assert!(!app.rows[0].verifying);
+        assert!(app.rows[1].verifying);
+    }
+
+    /// Shows item 1 at `downloaded` bytes, read `ms` after `start`.
+    fn follow_at(app: &mut App, start: Instant, ms: u64, downloaded: u64) {
+        app.reload(&state(vec![item(
+            1,
+            "a",
+            downloaded,
+            DownloadStatus::Downloading,
+        )]));
+        app.follow(start + Duration::from_millis(ms));
+    }
+
+    #[test]
+    fn follow_measures_speed() {
+        let (mut app, start) = (App::default(), Instant::now());
+        follow_at(&mut app, start, 0, 100);
+        follow_at(&mut app, start, 1000, 300);
+        assert_eq!(app.speeds[&1].bytes_per_sec(), Some(200));
+        app.reload(&state(vec![item(1, "a", 300, DownloadStatus::Paused)]));
+        app.follow(start + Duration::from_millis(1250));
+        assert!(app.speeds.is_empty(), "paused items have no speed");
+    }
+
+    #[test]
+    fn follow_speed_drops_when_stalled() {
+        let (mut app, start) = (App::default(), Instant::now());
+        follow_at(&mut app, start, 0, 100);
+        for n in 1..=20 {
+            follow_at(&mut app, start, n * 250, 300);
+        }
+        assert_eq!(app.speeds[&1].bytes_per_sec(), Some(0));
     }
 }
