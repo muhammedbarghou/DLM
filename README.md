@@ -131,7 +131,7 @@ segments = 4                   # parallel parts per download, 1-16
 min_segment_size = 1048576     # files smaller than twice this use one part
 retries = 3                    # retries per part before giving up
 timeout_secs = 30              # give up on a stalled connection after this
-user_agent = "dlm/0.3.0"
+# user_agent = "dlm/<version>" # name sent to servers; default follows the installed version
 speed_limit = "2M"             # total speed for all downloads (K, M, G; 1K = 1024); unset = no limit
 parallel_downloads = 1         # queue items downloading at once, 1-8
 ```
