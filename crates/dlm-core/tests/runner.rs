@@ -10,7 +10,7 @@ use dlm_core::runner::{QueueSummary, RunOptions, run_queue};
 use dlm_core::state::{AppState, DownloadStatus, ItemOptions};
 use tokio::sync::{mpsc, watch};
 use wiremock::matchers::path;
-use wiremock::{Mock, MockServer, ResponseTemplate};
+use wiremock::{Mock, MockServer, Request, ResponseTemplate};
 
 const DELAY: Duration = Duration::from_millis(300);
 
@@ -344,4 +344,193 @@ async fn shared_limit_covers_all_items() {
     // 200 KiB at 100 KiB/s with the first 100 KiB free: about 1 s. Separate
     // limits per item would finish almost at once.
     assert!(elapsed >= Duration::from_millis(900), "{elapsed:?}");
+}
+
+/// Like `serve`, but answers `Range: bytes=a-b` with just those bytes, so a
+/// stopped download can continue.
+async fn serve_ranges(server: &MockServer, at: &str, data: Vec<u8>) {
+    Mock::given(path(at))
+        .respond_with(move |request: &Request| {
+            let Some(range) = request.headers.get("range") else {
+                return ResponseTemplate::new(200)
+                    .insert_header("accept-ranges", "bytes")
+                    .set_body_bytes(data.clone());
+            };
+            let range = range.to_str().unwrap().trim_start_matches("bytes=");
+            let (from, to) = range.split_once('-').unwrap();
+            let (from, to): (usize, usize) = (from.parse().unwrap(), to.parse().unwrap());
+            ResponseTemplate::new(206)
+                .insert_header(
+                    "content-range",
+                    format!("bytes {from}-{to}/{}", data.len()).as_str(),
+                )
+                .set_body_bytes(&data[from..=to])
+        })
+        .mount(server)
+        .await;
+}
+
+fn hold(state: &Path, id: u32) {
+    AppState::modify(state, |s| s.hold(id, true)).unwrap();
+}
+
+/// Waits until item `id` is saved with `status`.
+async fn wait_for(state: &Path, id: u32, status: DownloadStatus) {
+    for _ in 0..500 {
+        if status_of(state, id) == status {
+            return;
+        }
+        tokio::time::sleep(Duration::from_millis(20)).await;
+    }
+    panic!("#{id} never became {status:?}");
+}
+
+#[tokio::test]
+async fn holding_one_item_leaves_the_other() {
+    let server = MockServer::start().await;
+    let (dir, state) = temp_dir("hold-one");
+    let slow = Duration::from_secs(10);
+    serve(&server, "/1.bin", 200, body(1, 1000), slow).await;
+    serve(
+        &server,
+        "/2.bin",
+        200,
+        body(2, 1000),
+        Duration::from_secs(1),
+    )
+    .await;
+    for n in 1..=2 {
+        add(&state, format!("{}/{n}.bin", server.uri()), &dir, None);
+    }
+    let user = async {
+        tokio::time::sleep(Duration::from_millis(300)).await;
+        hold(&state, 1);
+    };
+    let start = Instant::now();
+    let ((summary, _), ()) = tokio::join!(run_simple(&state, 2), user);
+    assert!(start.elapsed() < Duration::from_secs(6));
+    assert_eq!(
+        summary,
+        QueueSummary {
+            completed: 1,
+            failed: 0,
+            paused: false
+        }
+    );
+    let saved = AppState::load(&state).unwrap();
+    assert!(saved.items[0].held);
+    assert_eq!(saved.items[0].status, DownloadStatus::Paused);
+    assert_eq!(saved.items[1].status, DownloadStatus::Completed);
+}
+
+#[tokio::test]
+async fn hold_noticed_when_slots_are_full() {
+    let server = MockServer::start().await;
+    let (dir, state) = temp_dir("hold-full");
+    let slow = Duration::from_secs(10);
+    serve(&server, "/1.bin", 200, body(1, 1000), slow).await;
+    add(&state, format!("{}/1.bin", server.uri()), &dir, None);
+    let user = async {
+        tokio::time::sleep(Duration::from_millis(200)).await;
+        hold(&state, 1);
+    };
+    let start = Instant::now();
+    tokio::join!(run_simple(&state, 1), user);
+    assert!(start.elapsed() < Duration::from_secs(3));
+    assert_eq!(status_of(&state, 1), DownloadStatus::Paused);
+}
+
+/// Pauses item 1 partway, lets `resume` change the state file, and checks
+/// that item 1 continues in the same run from the bytes it already had.
+async fn pause_then(name: &str, resume: fn(&mut AppState)) {
+    let server = MockServer::start().await;
+    let (dir, state) = temp_dir(name);
+    let data = body(3, 400 * 1024);
+    serve_ranges(&server, "/1.bin", data.clone()).await;
+    // Keeps the run going while item 1 is paused.
+    serve(
+        &server,
+        "/2.bin",
+        200,
+        body(2, 1000),
+        Duration::from_secs(2),
+    )
+    .await;
+    for n in 1..=2 {
+        add(&state, format!("{}/{n}.bin", server.uri()), &dir, None);
+    }
+    let user = async {
+        tokio::time::sleep(Duration::from_millis(300)).await;
+        hold(&state, 1);
+        wait_for(&state, 1, DownloadStatus::Paused).await;
+        AppState::modify(&state, |s| {
+            resume(s);
+            Ok(())
+        })
+        .unwrap();
+    };
+    let (_cancel_tx, cancel) = watch::channel(false);
+    let limiter = RateLimiter::new(Some(100 * 1024));
+    let ((summary, _), ()) = tokio::join!(run(&state, 2, limiter, cancel), user);
+    assert_eq!((summary.completed, summary.failed), (2, 0));
+    assert_eq!(std::fs::read(dir.join("1.bin")).unwrap(), data);
+    let continued = server
+        .received_requests()
+        .await
+        .unwrap()
+        .iter()
+        .filter_map(|r| r.headers.get("range")?.to_str().ok().map(str::to_string))
+        .any(|range| !range.starts_with("bytes=0-"));
+    assert!(continued, "item 1 started over");
+}
+
+#[tokio::test]
+async fn released_item_resumes_in_same_run() {
+    pause_then("released", |s| assert!(s.release(1).unwrap())).await;
+}
+
+#[tokio::test]
+async fn resume_while_stopping_continues() {
+    // `dlm resume` came while item 1 was still stopping: it cleared `held`
+    // but left the status alone, and then the runner saved `Paused`.
+    pause_then("resume-stopping", |s| s.items[0].held = false).await;
+}
+
+#[tokio::test]
+async fn held_item_is_not_started() {
+    let server = MockServer::start().await;
+    let (dir, state) = temp_dir("held");
+    serve(&server, "/1.bin", 200, body(1, 1000), Duration::ZERO).await;
+    add(&state, format!("{}/1.bin", server.uri()), &dir, None);
+    hold(&state, 1);
+    let (summary, _) = run_simple(&state, 1).await;
+    assert_eq!(summary, QueueSummary::default());
+    assert!(server.received_requests().await.unwrap().is_empty());
+}
+
+#[tokio::test]
+async fn dropped_cancel_sender_is_harmless() {
+    let server = MockServer::start().await;
+    let (dir, state) = temp_dir("dropped-cancel");
+    for n in 1..=2u8 {
+        serve(&server, &format!("/{n}.bin"), 200, body(n, 1000), DELAY).await;
+        add(&state, format!("{}/{n}.bin", server.uri()), &dir, None);
+    }
+    let (cancel_tx, cancel_rx) = watch::channel(false);
+    drop(cancel_tx);
+    let (summary, _) = run(&state, 1, RateLimiter::unlimited(), cancel_rx).await;
+    assert_eq!(summary.completed, 2);
+}
+
+#[tokio::test]
+async fn cancelled_run_starts_nothing() {
+    let server = MockServer::start().await;
+    let (dir, state) = temp_dir("pre-cancelled");
+    serve(&server, "/1.bin", 200, body(1, 1000), Duration::ZERO).await;
+    add(&state, format!("{}/1.bin", server.uri()), &dir, None);
+    let (_cancel_tx, cancel) = watch::channel(true);
+    let (summary, _) = run(&state, 1, RateLimiter::unlimited(), cancel).await;
+    assert!(summary.paused);
+    assert_eq!(status_of(&state, 1), DownloadStatus::Queued);
+    assert!(server.received_requests().await.unwrap().is_empty());
 }

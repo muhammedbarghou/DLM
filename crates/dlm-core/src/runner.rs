@@ -1,6 +1,6 @@
 //! Runs the download queue: several items at once, one shared speed limit.
 
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
 use std::path::PathBuf;
 use std::time::Duration;
 
@@ -10,13 +10,13 @@ use tokio::sync::watch;
 use tokio::task::JoinSet;
 
 use crate::config::Config;
-use crate::downloader::{Outcome, download};
+use crate::downloader::{Outcome, cancelled, download};
 use crate::error::{Error, Result};
 use crate::limit::RateLimiter;
 use crate::progress::{ItemResult, QueueEvent};
-use crate::state::{AppState, DownloadItem};
+use crate::state::{AppState, DownloadItem, DownloadStatus};
 
-/// How often a run with a free slot rereads the queue for new items.
+/// How often a run rereads the queue for new items and for `dlm pause`.
 const RECHECK: Duration = Duration::from_secs(1);
 
 pub struct RunOptions {
@@ -31,14 +31,16 @@ pub struct RunOptions {
 pub struct QueueSummary {
     pub completed: usize,
     pub failed: usize,
-    /// The run was cancelled; unfinished items are saved as paused.
+    /// The whole run was cancelled; unfinished items are saved as paused.
+    /// Items the user paused one by one don't count.
     pub paused: bool,
 }
 
 /// Downloads every pending item in the state file at `state_path`, up to
 /// `options.parallel` at a time, lowest ID first, until none is left or
-/// `cancel` becomes true. Items added while it runs are picked up too. Each
-/// item is tried at most once per run, so a failing one can't loop forever.
+/// `cancel` becomes true. Items added while it runs are picked up too, and
+/// items the user holds are stopped. Each item is tried once per run, so a
+/// failing one can't loop forever, unless the user resumes it.
 pub async fn run_queue(
     client: Client,
     state_path: PathBuf,
@@ -49,61 +51,94 @@ pub async fn run_queue(
 ) -> Result<QueueSummary> {
     let parallel = usize::from(options.parallel.max(1));
     let mut tried: HashSet<u32> = HashSet::new();
+    // Stops each running item on its own; kept until its task has ended.
+    let mut stops: HashMap<u32, watch::Sender<bool>> = HashMap::new();
+    // Running items the user paused: they may start again in this run.
+    let mut held: HashSet<u32> = HashSet::new();
     let mut tasks: JoinSet<(u32, ItemResult)> = JoinSet::new();
     let mut summary = QueueSummary::default();
+    let cancelled = cancelled(cancel.clone());
+    tokio::pin!(cancelled);
 
     loop {
-        while tasks.len() < parallel && !*cancel.borrow() {
-            // Reloaded each time, so a `dlm add` made meanwhile is seen.
-            let state = AppState::load(&state_path)?;
-            let Some(id) = state
-                .pending_ids()
-                .into_iter()
-                .find(|id| !tried.contains(id))
-            else {
-                break;
-            };
-            tried.insert(id);
-            // `None`: removed since we loaded the state.
-            let Some(item) = AppState::claim(&state_path, id)? else {
-                continue;
-            };
-            let job = ItemJob {
-                client: client.clone(),
-                state_path: state_path.clone(),
-                config: config.clone(),
-                limiter: options.limiter.clone(),
-                events: events.clone(),
-                cancel: cancel.clone(),
-            };
-            tasks.spawn(job.run(item));
+        if *cancel.borrow() && !summary.paused {
+            summary.paused = true;
+            for stop in stops.values() {
+                let _ = stop.send(true);
+            }
+        }
+        if !summary.paused {
+            loop {
+                // Reloaded each time, so commands run meanwhile are seen.
+                let state = AppState::load(&state_path)?;
+                for item in state.items.iter().filter(|i| i.held) {
+                    if let Some(stop) = stops.get(&item.id) {
+                        let _ = stop.send(true);
+                        held.insert(item.id);
+                    }
+                }
+                if tasks.len() >= parallel {
+                    break;
+                }
+                let Some(id) = next_id(&state, &stops, &tried) else {
+                    break;
+                };
+                tried.insert(id);
+                // `None`: removed or held since we loaded the state.
+                let Some(item) = AppState::claim(&state_path, id)? else {
+                    continue;
+                };
+                let (stop, stopped) = watch::channel(false);
+                stops.insert(id, stop);
+                let job = ItemJob {
+                    client: client.clone(),
+                    state_path: state_path.clone(),
+                    config: config.clone(),
+                    limiter: options.limiter.clone(),
+                    events: events.clone(),
+                    cancel: stopped,
+                };
+                tasks.spawn(job.run(item));
+            }
         }
         if tasks.is_empty() {
             break; // nothing running and nothing left to start
         }
-        // With a slot free, look for newly added items now and then instead
-        // of waiting for a running download to finish first.
-        let joined = if tasks.len() < parallel && !*cancel.borrow() {
-            tokio::select! {
-                joined = tasks.join_next() => joined,
-                () = tokio::time::sleep(RECHECK) => continue,
-            }
-        } else {
-            tasks.join_next().await
-        };
-        let Some(joined) = joined else {
-            break;
+        let joined = tokio::select! {
+            Some(joined) = tasks.join_next() => joined,
+            () = tokio::time::sleep(RECHECK), if !summary.paused => continue,
+            () = &mut cancelled, if !summary.paused => continue,
         };
         let (id, result) = joined.map_err(|e| Error::Io(e.into()))?;
+        stops.remove(&id);
+        let was_held = held.remove(&id);
         match &result {
             ItemResult::Completed(_) => summary.completed += 1,
             ItemResult::Failed(_) => summary.failed += 1,
-            ItemResult::Paused => summary.paused = true,
+            // `dlm resume` may already have come while it was stopping.
+            ItemResult::Paused if was_held => {
+                tried.remove(&id);
+            }
+            ItemResult::Paused => {}
         }
         let _ = events.send(QueueEvent::Finished { id, result });
     }
-    summary.paused |= *cancel.borrow();
     Ok(summary)
+}
+
+/// The item to start next: the lowest pending ID that isn't running and
+/// wasn't tried yet. `Queued` again after a try means the user resumed it.
+fn next_id(
+    state: &AppState,
+    running: &HashMap<u32, watch::Sender<bool>>,
+    tried: &HashSet<u32>,
+) -> Option<u32> {
+    state.pending_ids().into_iter().find(|id| {
+        let queued = state
+            .index_of(*id)
+            .is_some_and(|i| state.items[i].status == DownloadStatus::Queued);
+        !running.contains_key(id) && (queued || !tried.contains(id))
+    })
 }
 
 /// Everything one item's task needs, owned, so the task can outlive the

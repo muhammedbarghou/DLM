@@ -188,18 +188,17 @@ async fn run(
     config: &Config,
     limiter: &RateLimiter,
     events: &UnboundedSender<ProgressEvent>,
-    mut cancel: watch::Receiver<bool>,
+    cancel: watch::Receiver<bool>,
     checkpoint: &mut (dyn FnMut(&DownloadItem) -> Result<()> + Send),
     force_fresh: bool,
 ) -> Result<Outcome> {
     let url = validate_url(&item.url)?;
     let headers = build_headers(&item.headers, &item.cookies)?;
-    // Disabled if the sender is dropped: then nothing can cancel.
-    let cancelled = async move { cancel.wait_for(|&c| c).await.is_ok() };
+    let cancelled = cancelled(cancel);
     tokio::pin!(cancelled);
     let info = tokio::select! {
         info = probe(client, &url, &headers) => info?,
-        true = &mut cancelled => {
+        () = &mut cancelled => {
             item.status = DownloadStatus::Paused;
             checkpoint(item)?;
             return Ok(Outcome::Paused);
@@ -324,7 +323,7 @@ async fn run(
                 sync_to_disk(&part).await?;
                 checkpoint(item)?;
             }
-            true = &mut cancelled => {
+            () = &mut cancelled => {
                 pool.tasks.abort_all();
                 while pool.tasks.join_next().await.is_some() {}
                 sync(item);
@@ -368,6 +367,14 @@ async fn run(
     item.status = DownloadStatus::Completed;
     let _ = events.send(ProgressEvent::Progress { downloaded: total });
     Ok(Outcome::Completed(target))
+}
+
+/// Finishes once `cancel` becomes true. If its sender is dropped, nothing can
+/// cancel any more, so it waits forever.
+pub(crate) async fn cancelled(mut cancel: watch::Receiver<bool>) {
+    if cancel.wait_for(|&c| c).await.is_err() {
+        std::future::pending::<()>().await;
+    }
 }
 
 /// Flushes the file's data to the disk itself (not just to the OS).
