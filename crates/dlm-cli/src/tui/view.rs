@@ -12,7 +12,7 @@ use ratatui::widgets::{Cell, Paragraph, Row as TableRow, Table, TableState};
 use super::app::{App, Mode, Row};
 use crate::ui::human_bytes;
 
-const KEYS: &str = "s start/pause  a add  d remove  c clear  ↑↓ select  q quit";
+const KEYS: &str = "s start/pause  p pause one  a add  d remove  c clear  ↑↓ select  q quit";
 
 /// Characters in the progress bar, not counting the percentage after it.
 const BAR: usize = 10;
@@ -46,7 +46,11 @@ pub fn draw(frame: &mut Frame, app: &App) {
 }
 
 fn title_text(app: &App) -> String {
-    let state = if app.running { "running" } else { "idle" };
+    let state = match (app.daemon, app.running) {
+        (true, _) => return "dlm  daemon".into(), // with its own limit
+        (false, true) => "running",
+        (false, false) => "idle",
+    };
     match app.limit {
         Some(limit) => format!("dlm  {state}  limit {}/s", human_bytes(limit)),
         None => format!("dlm  {state}"),
@@ -241,6 +245,7 @@ pub(crate) mod tests {
             downloaded,
             total,
             verifying: false,
+            held: false,
             error: None,
         }
     }
@@ -399,5 +404,20 @@ pub(crate) mod tests {
             footer.contains("a add") && footer.contains("q quit"),
             "{footer}"
         );
+    }
+
+    #[test]
+    fn title_shows_daemon() {
+        let mut app = App {
+            daemon: true,
+            ..App::default()
+        };
+        let lines = render(&app, 80, 5);
+        assert!(lines[0].starts_with("dlm  daemon"), "{}", lines[0]);
+        assert!(lines[4].contains("p pause one"), "{}", lines[4]);
+        assert!(lines[4].contains("q quit"), "cut off: {}", lines[4]);
+        // The daemon's limit is its own; this one wouldn't apply.
+        app.limit = Some(1024);
+        assert!(!render(&app, 80, 5)[0].contains("limit"));
     }
 }

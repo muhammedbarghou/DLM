@@ -15,9 +15,11 @@ pub fn run(id: u32, delete_file: bool) -> Result<ExitCode> {
         if state.items[index].status == DownloadStatus::Downloading
             && try_lock(&start_lock)?.is_none()
         {
-            return Err(Error::Busy(format!(
-                "#{id} is downloading now; stop `dlm start` (Ctrl+C) first, then remove it"
-            )));
+            return Err(Error::Busy(if state.items[index].held {
+                format!("#{id} is still stopping; try again in a moment")
+            } else {
+                format!("#{id} is downloading now; run `dlm pause {id}` first")
+            }));
         }
         let item = state.remove(id)?;
         // Delete before saving: if that fails, the queue is left unchanged.

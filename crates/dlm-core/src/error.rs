@@ -35,6 +35,8 @@ pub enum Error {
     },
     #[error("no download with ID {0}")]
     NotFound(u32),
+    #[error("#{0} is already completed")]
+    AlreadyCompleted(u32),
     /// Names the header or cookie, never its value.
     #[error("invalid --header or --cookie: {0}")]
     InvalidHeader(String),
@@ -62,6 +64,19 @@ impl From<std::io::Error> for Error {
 impl From<reqwest::Error> for Error {
     fn from(error: reqwest::Error) -> Self {
         Error::Http(error)
+    }
+}
+
+impl Error {
+    /// Whether trying again later, with nothing changed, may work: the
+    /// network is down, or the server is busy or broken.
+    pub fn is_temporary(&self) -> bool {
+        match self {
+            Error::Status(429 | 500..=599) => true,
+            // A malformed request or a redirect loop stays wrong.
+            Error::Http(e) => !e.is_builder() && !e.is_redirect(),
+            _ => false,
+        }
     }
 }
 
@@ -132,6 +147,40 @@ mod tests {
     fn io_errors_have_no_source_so_the_cli_prints_them_once() {
         let error = Error::from(std::io::Error::from(std::io::ErrorKind::PermissionDenied));
         assert!(std::error::Error::source(&error).is_none());
+    }
+
+    #[test]
+    fn temporary_errors() {
+        for code in [429, 500, 503, 599] {
+            assert!(Error::Status(code).is_temporary(), "{code}");
+        }
+        let lasting = [
+            Error::Status(404),
+            Error::RangeIgnored,
+            Error::ChecksumMismatch {
+                expected: "a".into(),
+                actual: "b".into(),
+            },
+        ];
+        for error in lasting {
+            assert!(!error.is_temporary(), "{error}");
+        }
+    }
+
+    #[tokio::test]
+    async fn no_connection_is_temporary_but_a_bad_request_is_not() {
+        let client = reqwest::Client::new();
+        // A port nothing listens on: bound, read, and closed again.
+        let port = std::net::TcpListener::bind("127.0.0.1:0")
+            .unwrap()
+            .local_addr()
+            .unwrap()
+            .port();
+        let url = format!("http://127.0.0.1:{port}/");
+        let refused = client.get(url).send().await.unwrap_err();
+        assert!(Error::from(refused).is_temporary());
+        let bad = client.get("not a url").send().await.unwrap_err();
+        assert!(!Error::from(bad).is_temporary());
     }
 
     #[test]

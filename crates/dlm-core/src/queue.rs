@@ -56,22 +56,90 @@ impl AppState {
         before - self.items.len()
     }
 
-    /// IDs `dlm start` should download, in ID order: everything not completed,
+    /// IDs `dlm start` should download, in ID order: everything not completed or held,
     /// including failed items (they resume) and items left `Downloading` by a crash.
     pub fn pending_ids(&self) -> Vec<u32> {
         let mut ids: Vec<u32> = self
             .items
             .iter()
-            .filter(|i| i.status != DownloadStatus::Completed)
+            .filter(|i| i.status != DownloadStatus::Completed && !i.held)
             .map(|i| i.id)
             .collect();
         ids.sort_unstable();
         ids
     }
 
+    /// Marks item `id` as paused by the user. `running` means some process is
+    /// working on the queue: then an item that is `Downloading` keeps that
+    /// status until it has really stopped. Returns `false` if already held.
+    pub fn hold(&mut self, id: u32, running: bool) -> Result<bool> {
+        Ok(hold_item(self.unfinished(id)?, running))
+    }
+
+    /// [`AppState::hold`] for every unfinished item; returns how many changed.
+    pub fn hold_all(&mut self, running: bool) -> usize {
+        let items = self.items.iter_mut();
+        items
+            .filter(|i| i.status != DownloadStatus::Completed)
+            .map(|i| hold_item(i, running))
+            .filter(|&changed| changed)
+            .count()
+    }
+
+    /// Lets a held or failed item download again. An item that is still
+    /// stopping (`Downloading`) keeps its status. Returns `false` if there
+    /// was nothing to resume.
+    pub fn release(&mut self, id: u32) -> Result<bool> {
+        Ok(release_item(self.unfinished(id)?))
+    }
+
+    /// [`AppState::release`] for every unfinished item; returns how many changed.
+    pub fn release_all(&mut self) -> usize {
+        let items = self.items.iter_mut();
+        items
+            .filter(|i| i.status != DownloadStatus::Completed)
+            .map(release_item)
+            .filter(|&changed| changed)
+            .count()
+    }
+
+    /// Item `id`, or an error if it is unknown or already completed.
+    fn unfinished(&mut self, id: u32) -> Result<&mut DownloadItem> {
+        let index = self.index_of(id).ok_or(Error::NotFound(id))?;
+        let item = &mut self.items[index];
+        if item.status == DownloadStatus::Completed {
+            return Err(Error::AlreadyCompleted(id));
+        }
+        Ok(item)
+    }
+
     pub fn index_of(&self, id: u32) -> Option<usize> {
         self.items.iter().position(|i| i.id == id)
     }
+}
+
+fn hold_item(item: &mut DownloadItem, running: bool) -> bool {
+    if item.held {
+        return false;
+    }
+    item.held = true;
+    // A running download is marked `Paused` by the runner, once it has stopped.
+    if !(running && item.status == DownloadStatus::Downloading) {
+        item.status = DownloadStatus::Paused;
+    }
+    true
+}
+
+fn release_item(item: &mut DownloadItem) -> bool {
+    if !item.held && item.status != DownloadStatus::Failed {
+        return false;
+    }
+    item.held = false;
+    if item.status != DownloadStatus::Downloading {
+        item.status = DownloadStatus::Queued;
+        item.error_message = None;
+    }
+    true
 }
 
 #[cfg(test)]
@@ -166,6 +234,107 @@ mod tests {
         state.items[2].status = DownloadStatus::Paused;
         assert_eq!(state.pending_ids(), vec![2, 3, 4]);
         assert_eq!(state.index_of(3), Some(2));
+    }
+
+    #[test]
+    fn pending_ids_skips_held() {
+        let mut state = AppState::default();
+        add(&mut state, "https://x.test/a");
+        add(&mut state, "https://x.test/b");
+        state.items[0].held = true;
+        assert_eq!(state.pending_ids(), vec![2]);
+    }
+
+    /// A queue with one item (ID 1) in `status`.
+    fn one_item(status: DownloadStatus) -> AppState {
+        let mut state = AppState::default();
+        add(&mut state, "https://x.test/a");
+        state.items[0].status = status;
+        state
+    }
+
+    #[test]
+    fn hold_marks_and_pauses() {
+        let mut state = one_item(DownloadStatus::Queued);
+        assert!(state.hold(1, false).unwrap());
+        assert!(state.items[0].held);
+        assert_eq!(state.items[0].status, DownloadStatus::Paused);
+        assert!(!state.hold(1, false).unwrap(), "already held");
+    }
+
+    #[test]
+    fn hold_running_item_keeps_downloading_status() {
+        let mut state = one_item(DownloadStatus::Downloading);
+        assert!(state.hold(1, true).unwrap());
+        assert!(state.items[0].held);
+        assert_eq!(state.items[0].status, DownloadStatus::Downloading);
+    }
+
+    #[test]
+    fn hold_crashed_item_becomes_paused() {
+        // `Downloading`, but no process is working on the queue.
+        let mut state = one_item(DownloadStatus::Downloading);
+        assert!(state.hold(1, false).unwrap());
+        assert_eq!(state.items[0].status, DownloadStatus::Paused);
+    }
+
+    #[test]
+    fn release_requeues_paused_and_failed() {
+        let mut paused = one_item(DownloadStatus::Paused);
+        paused.items[0].held = true;
+        let mut failed = one_item(DownloadStatus::Failed);
+        failed.items[0].error_message = Some("HTTP 404".into());
+        for mut state in [paused, failed] {
+            assert!(state.release(1).unwrap());
+            assert!(!state.items[0].held);
+            assert_eq!(state.items[0].status, DownloadStatus::Queued);
+            assert_eq!(state.items[0].error_message, None);
+        }
+    }
+
+    #[test]
+    fn release_stopping_item_keeps_downloading_status() {
+        let mut state = one_item(DownloadStatus::Downloading);
+        state.items[0].held = true;
+        assert!(state.release(1).unwrap());
+        assert!(!state.items[0].held);
+        assert_eq!(state.items[0].status, DownloadStatus::Downloading);
+    }
+
+    #[test]
+    fn release_interrupted_item_is_false() {
+        // Stopped by Ctrl+C, not by the user's pause: it resumes by itself.
+        let mut state = one_item(DownloadStatus::Paused);
+        assert!(!state.release(1).unwrap());
+        assert_eq!(state.items[0].status, DownloadStatus::Paused);
+    }
+
+    #[test]
+    fn hold_all_and_release_all_skip_completed() {
+        let mut state = AppState::default();
+        for url in ["https://x.test/a", "https://x.test/b", "https://x.test/c"] {
+            add(&mut state, url);
+        }
+        state.items[0].status = DownloadStatus::Completed;
+        state.items[1].held = true;
+        assert_eq!(state.hold_all(false), 1, "only #3 changes");
+        assert!(!state.items[0].held);
+        assert_eq!(state.pending_ids(), Vec::<u32>::new());
+        assert_eq!(state.release_all(), 2);
+        assert_eq!(state.pending_ids(), vec![2, 3]);
+        assert_eq!(state.items[0].status, DownloadStatus::Completed);
+    }
+
+    #[test]
+    fn hold_and_release_reject_completed_and_unknown() {
+        let mut state = one_item(DownloadStatus::Completed);
+        assert!(matches!(
+            state.hold(1, false),
+            Err(Error::AlreadyCompleted(1))
+        ));
+        assert!(matches!(state.release(1), Err(Error::AlreadyCompleted(1))));
+        assert!(matches!(state.hold(9, false), Err(Error::NotFound(9))));
+        assert!(matches!(state.release(9), Err(Error::NotFound(9))));
     }
 
     #[test]

@@ -110,6 +110,7 @@ async fn mismatch_fails_deletes_part_and_restarts_next_time() {
     assert_eq!(item.status, DownloadStatus::Failed);
     assert!(!item.part_path().unwrap().exists());
     assert!(item.segments.is_empty());
+    assert_eq!(item.bytes_done(), 0, "viewers would show it as done");
     assert!(item.file_path().is_some_and(|p| !p.exists()));
 
     server.reset().await;
@@ -135,4 +136,31 @@ async fn no_checksum_skips_verify() {
     let (result, events) = run(&mut item).await;
     assert!(matches!(result, Ok(Outcome::Completed(_))), "{result:?}");
     assert!(!events.contains(&ProgressEvent::Verifying));
+}
+
+#[tokio::test]
+async fn saves_before_verifying() {
+    let (_server, mut item) = setup("save-first", Some(right_hash())).await;
+    let config = Config::default();
+    let client = build_client(&config).unwrap();
+    let (tx, _rx) = mpsc::unbounded_channel();
+    let (_cancel_tx, cancel) = watch::channel(false);
+    let mut last_saved = None;
+    download(
+        &client,
+        &mut item,
+        &config,
+        &RateLimiter::unlimited(),
+        &tx,
+        cancel,
+        &mut |item| {
+            last_saved = Some(item.clone());
+            Ok(())
+        },
+    )
+    .await
+    .unwrap();
+    // Checking a big file takes a while: viewers must see why it isn't done.
+    assert!(last_saved.unwrap().is_verifying());
+    assert!(!item.is_verifying(), "completed by now");
 }

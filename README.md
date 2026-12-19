@@ -5,7 +5,8 @@ A small, fast command-line download manager for Linux, written in Rust.
 - Downloads files over HTTP and HTTPS with a progress bar.
 - Resumes interrupted downloads, even after a reboot.
 - Speeds up large downloads by fetching several parts of a file at once.
-- Keeps a simple queue of URLs.
+- Keeps a simple queue of URLs, and pauses or resumes single downloads.
+- Keeps downloading in the background with the optional `dlm daemon`.
 
 ## Install
 
@@ -83,15 +84,49 @@ Paused. Progress saved. Run `dlm start` to resume.
 |---|---|
 | `dlm add <url> [options]` | Add a URL to the queue. |
 | `dlm list` | Show every download with its status, progress and size. |
-| `dlm start [--limit RATE] [--parallel N]` | Download the queue, `N` items at once (1–8, default 1). It picks up paused and failed items where they stopped, and items you `dlm add` while it runs. `--limit` caps the total speed of all items together, like `2M`. |
+| `dlm start [--limit RATE] [--parallel N]` | Download the queue, `N` items at once (1–8, default 1). It picks up interrupted and failed items where they stopped, and items you `dlm add` while it runs. `--limit` caps the total speed of all items together, like `2M`. |
+| `dlm pause [id]` | Stop a download until you resume it, or all of them without an ID. It stays paused even if you restart dlm. |
+| `dlm resume [id]` | Let a paused download continue where it stopped, or try a failed one again. Without an ID, all of them. |
+| `dlm daemon [--limit RATE] [--parallel N]` | Keep downloading the queue in the background. See [below](#keep-downloading-in-the-background). |
 | `dlm remove <id> [--delete-file]` | Take an item out of the queue. `--delete-file` also deletes its file or partial file. |
 | `dlm clear` | Forget completed downloads. The files stay on disk. |
 | `dlm config path` | Print where the config file lives. |
 
 **Running commands at the same time:**
-- Only one `dlm start` runs at a time.
-- You can still `add`, `list`, `remove` and `clear` from another terminal while it runs.
-- You can't remove an item while it is downloading.
+- Only one of `dlm start`, `dlm tui` and `dlm daemon` downloads the queue at a time.
+- You can still `add`, `list`, `pause`, `resume`, `remove` and `clear` from another terminal while it runs. A change takes effect within about a second.
+- You can't remove an item while it is downloading. Pause it first.
+
+### Keep downloading in the background
+
+`dlm daemon` downloads the queue and then waits for more. While it runs, `dlm add` is enough: the download starts right away if a slot is free.
+
+To start it every time you log in, set it up as a systemd user service:
+
+```bash
+mkdir -p ~/.config/systemd/user
+cat > ~/.config/systemd/user/dlm.service <<EOF
+[Unit]
+Description=dlm download daemon
+
+[Service]
+ExecStart=$(command -v dlm) daemon
+Restart=on-failure
+RestartSec=5
+
+[Install]
+WantedBy=default.target
+EOF
+systemctl --user enable --now dlm
+```
+
+- **Watch:** `dlm start` shows its downloads live. Ctrl+C closes only the view. `dlm tui` works too, and quitting it leaves the downloads running.
+- **Network problems:** if the connection is down or the server is busy, it tries again every minute. Other errors, like a wrong address, wait for `dlm resume`.
+- **Restarts:** when it starts, it continues interrupted downloads and tries failed ones again. Downloads you paused stay paused.
+- **Settings:** it reads the config file when it starts. After a change, run `systemctl --user restart dlm`.
+- **Log:** `journalctl --user -u dlm`. It names downloads by ID only, never by URL.
+- **Logging out** stops it, unless you run `loginctl enable-linger` once.
+- **To remove it:** `systemctl --user disable --now dlm`, then delete the `dlm.service` file.
 
 ### Full-screen view
 
@@ -103,18 +138,19 @@ dlm tui [--limit RATE] [--parallel N]
 
 | Key | What it does |
 |---|---|
-| `s` | Start the queue, or pause it while it runs |
+| `s` | Start the queue, or pause it while it runs. With the daemon: pause everything, or resume it. |
+| `p` | Pause or resume the selected item, or try a failed one again |
 | `a` | Add a URL (type it, Enter to add, Esc to cancel). It goes to your download folder. |
 | `d` | Remove the selected item from the queue. Its files stay on disk; use `dlm remove --delete-file` to delete them. |
 | `c` | Forget completed items |
 | `↑` `↓` or `k` `j` | Select an item |
-| `q` or Ctrl+C | Quit. If downloads are running, they are paused and saved first. |
+| `q` or Ctrl+C | Quit. If this view is running the downloads, they are paused and saved first. The daemon's continue. |
 
-While it downloads, the TUI counts as a `dlm start`: only one of them can run the queue at a time. Items you `dlm add` from another terminal show up within a moment.
+If the daemon is running, the TUI shows its downloads. Otherwise the TUI runs the queue itself when you press `s`. Items you `dlm add` from another terminal show up within a moment.
 
 ### Resuming
 
-Press Ctrl+C during `dlm start` and run it again later. Even after a reboot, it continues from where it stopped.
+Press Ctrl+C during `dlm start` and run it again later. Even after a reboot, it continues from where it stopped. Downloads you stopped with `dlm pause` wait for `dlm resume` instead.
 
 It starts over, and says why, in these cases:
 - the file on the server changed
@@ -131,7 +167,7 @@ segments = 4                   # parallel parts per download, 1-16
 min_segment_size = 1048576     # files smaller than twice this use one part
 retries = 3                    # retries per part before giving up
 timeout_secs = 30              # give up on a stalled connection after this
-user_agent = "dlm/0.3.0"
+# user_agent = "dlm/<version>" # name sent to servers; default follows the installed version
 speed_limit = "2M"             # total speed for all downloads (K, M, G; 1K = 1024); unset = no limit
 parallel_downloads = 1         # queue items downloading at once, 1-8
 ```
@@ -155,7 +191,7 @@ Command-line options override the config file. An unknown key or a value out of 
 | `0` | Success |
 | `1` | Error (the message says what happened) |
 | `2` | Invalid command-line arguments |
-| `130` | Stopped with Ctrl+C |
+| `130` | Stopped with Ctrl+C. Also when you close the `dlm start` view of the daemon, because the downloads aren't finished. |
 
 ## Safety
 

@@ -164,10 +164,11 @@ pub async fn download(
     .await;
     if matches!(result, Err(Error::RangeIgnored)) {
         // PRD: a server that ignores ranges has no range support; start over.
-        let _ = events.send(ProgressEvent::Notice(format!(
+        let text = format!(
             "{}: the server can't resume this download; starting over",
             item.display_name()
-        )));
+        );
+        notify(item, events, text);
         result = run(
             client, item, config, limiter, events, cancel, checkpoint, true,
         )
@@ -188,18 +189,17 @@ async fn run(
     config: &Config,
     limiter: &RateLimiter,
     events: &UnboundedSender<ProgressEvent>,
-    mut cancel: watch::Receiver<bool>,
+    cancel: watch::Receiver<bool>,
     checkpoint: &mut (dyn FnMut(&DownloadItem) -> Result<()> + Send),
     force_fresh: bool,
 ) -> Result<Outcome> {
     let url = validate_url(&item.url)?;
     let headers = build_headers(&item.headers, &item.cookies)?;
-    // Disabled if the sender is dropped: then nothing can cancel.
-    let cancelled = async move { cancel.wait_for(|&c| c).await.is_ok() };
+    let cancelled = cancelled(cancel);
     tokio::pin!(cancelled);
     let info = tokio::select! {
         info = probe(client, &url, &headers) => info?,
-        true = &mut cancelled => {
+        () = &mut cancelled => {
             item.status = DownloadStatus::Paused;
             checkpoint(item)?;
             return Ok(Outcome::Paused);
@@ -224,9 +224,7 @@ async fn run(
         resume_decision(item, &info, part_len)
     };
     if let ResumeDecision::Restart(reason) = &decision {
-        let _ = events.send(ProgressEvent::Notice(format!(
-            "{name}: {reason}; starting over"
-        )));
+        notify(item, events, format!("{name}: {reason}; starting over"));
     }
 
     item.total_size = info.total_size;
@@ -248,6 +246,7 @@ async fn run(
             Some(total) => split_segments(total, count, config.min_segment_size),
             None => Vec::new(),
         };
+        item.received = 0;
         File::create(&part).await?;
     }
     if let Some(total) = item.total_size {
@@ -265,16 +264,17 @@ async fn run(
     // Connections freed while no part was waiting for one.
     let mut free_slots = 0usize;
     let mut busy_retries = vec![0u8; pool.parts.len()];
-    let sync = |item: &mut DownloadItem| {
-        for (segment, counter) in item.segments.iter_mut().zip(&counters) {
-            segment.downloaded = counter.load(Ordering::Relaxed);
-        }
-    };
     let downloaded = || {
         counters
             .iter()
             .map(|c| c.load(Ordering::Relaxed))
             .sum::<u64>()
+    };
+    let sync = |item: &mut DownloadItem| {
+        for (segment, counter) in item.segments.iter_mut().zip(&counters) {
+            segment.downloaded = counter.load(Ordering::Relaxed);
+        }
+        item.received = downloaded();
     };
 
     let mut ticker = tokio::time::interval(TICK);
@@ -324,7 +324,7 @@ async fn run(
                 sync_to_disk(&part).await?;
                 checkpoint(item)?;
             }
-            true = &mut cancelled => {
+            () = &mut cancelled => {
                 pool.tasks.abort_all();
                 while pool.tasks.join_next().await.is_some() {}
                 sync(item);
@@ -346,12 +346,16 @@ async fn run(
     }
     if let Some(expected) = item.sha256.clone() {
         let _ = events.send(ProgressEvent::Verifying);
+        // Saved first, so viewers in other processes see what it is doing.
+        sync_to_disk(&part).await?;
+        checkpoint(item)?;
         let actual = sha256_file(&part).await?;
         if actual != expected {
             // The bytes are wrong somewhere: keeping them would only resume
             // into the same bad file, so the next run starts from zero.
             tokio::fs::remove_file(&part).await?;
             item.segments.clear();
+            item.received = 0;
             return Err(Error::ChecksumMismatch { expected, actual });
         }
     }
@@ -368,6 +372,21 @@ async fn run(
     item.status = DownloadStatus::Completed;
     let _ = events.send(ProgressEvent::Progress { downloaded: total });
     Ok(Outcome::Completed(target))
+}
+
+/// Finishes once `cancel` becomes true. If its sender is dropped, nothing can
+/// cancel any more, so it waits forever.
+pub(crate) async fn cancelled(mut cancel: watch::Receiver<bool>) {
+    if cancel.wait_for(|&c| c).await.is_err() {
+        std::future::pending::<()>().await;
+    }
+}
+
+/// Tells the user `text`: now through `events`, and in the saved item for
+/// viewers in other processes.
+fn notify(item: &mut DownloadItem, events: &UnboundedSender<ProgressEvent>, text: String) {
+    item.notice = Some(text.clone());
+    let _ = events.send(ProgressEvent::Notice(text));
 }
 
 /// Flushes the file's data to the disk itself (not just to the OS).

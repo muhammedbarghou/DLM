@@ -25,6 +25,18 @@ enum Command {
     List,
     /// Download all queued and paused items
     Start(StartArgs),
+    /// Keep downloading in the background, including items added later
+    Daemon(StartArgs),
+    /// Pause a download, or all of them, until `dlm resume`
+    Pause {
+        /// ID of the item, as shown by `dlm list`; all items if left out
+        id: Option<u32>,
+    },
+    /// Resume a paused or failed download, or all of them
+    Resume {
+        /// ID of the item, as shown by `dlm list`; all items if left out
+        id: Option<u32>,
+    },
     /// Remove an item from the queue
     Remove {
         /// ID of the item, as shown by `dlm list`
@@ -106,6 +118,9 @@ async fn main() -> ExitCode {
         Command::Add(args) => commands::add::run(args),
         Command::List => commands::list::run(),
         Command::Start(args) => commands::start::run(args).await,
+        Command::Daemon(args) => commands::daemon::run(args).await,
+        Command::Pause { id } => commands::pause::run(id),
+        Command::Resume { id } => commands::resume::run(id),
         Command::Remove { id, delete_file } => commands::remove::run(id, delete_file),
         Command::Clear => commands::clear::run(),
         Command::Tui(args) => tui::run(args.limit, args.parallel).await,
@@ -240,6 +255,27 @@ mod tests {
         };
         assert_eq!(args.limit, Some(1024 * 1024));
         assert_eq!(args.parallel, Some(2));
+    }
+
+    #[test]
+    fn parses_pause_and_resume() {
+        let parse = |args: &[&str]| Cli::try_parse_from(args).unwrap().command;
+        assert!(matches!(
+            parse(&["dlm", "pause", "3"]),
+            Command::Pause { id: Some(3) }
+        ));
+        assert!(matches!(
+            parse(&["dlm", "pause"]),
+            Command::Pause { id: None }
+        ));
+        assert!(matches!(
+            parse(&["dlm", "resume", "3"]),
+            Command::Resume { id: Some(3) }
+        ));
+        assert!(matches!(
+            parse(&["dlm", "resume"]),
+            Command::Resume { id: None }
+        ));
     }
 
     #[test]

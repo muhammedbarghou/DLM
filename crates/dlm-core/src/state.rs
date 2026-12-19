@@ -66,23 +66,30 @@ impl AppState {
     }
 
     /// Marks item `id` as `Downloading` in the saved state and returns it, or
-    /// `None` if it was removed. `dlm start` calls this before downloading,
+    /// `None` if it was removed or held. `dlm start` calls this before downloading,
     /// so `dlm remove` sees the item is busy from the very first moment.
     pub fn claim(path: &Path, id: u32) -> Result<Option<DownloadItem>> {
         Self::modify(path, |state| {
-            Ok(state.index_of(id).map(|index| {
-                state.items[index].status = DownloadStatus::Downloading;
-                state.items[index].clone()
+            let item = state.items.iter_mut().find(|i| i.id == id && !i.held);
+            Ok(item.map(|item| {
+                item.status = DownloadStatus::Downloading;
+                item.notice = None;
+                item.clone()
             }))
         })
     }
 
-    /// Replaces the saved item with `item.id`, keeping every other change.
+    /// Replaces the saved item with `item.id`, keeping every other change and
+    /// the saved `held`: the user may have paused it since `item` was read.
     /// Returns `false` if the item was removed meanwhile.
     pub fn update_item(path: &Path, item: &DownloadItem) -> Result<bool> {
         Self::modify(path, |state| match state.index_of(item.id) {
             Some(index) => {
-                state.items[index] = item.clone();
+                let held = state.items[index].held;
+                state.items[index] = DownloadItem {
+                    held,
+                    ..item.clone()
+                };
                 Ok(true)
             }
             None => Ok(false),
@@ -146,7 +153,7 @@ fn open_lock_file(path: &Path) -> Result<std::fs::File> {
         .map_err(|e| lock_error(path, e))
 }
 
-fn lock_error(path: &Path, error: std::io::Error) -> Error {
+pub(crate) fn lock_error(path: &Path, error: std::io::Error) -> Error {
     Error::State(format!(
         "{}: {error} (check that the folder exists and you can write to it)",
         path.display()
@@ -216,6 +223,18 @@ pub struct DownloadItem {
     /// Expected SHA-256 (64 lower-case hex digits), from `--sha256`.
     #[serde(default)]
     pub sha256: Option<String>,
+    /// The user paused this with `dlm pause`: it stays paused until
+    /// `dlm resume`. Only commands change it, never the queue runner.
+    #[serde(default)]
+    pub held: bool,
+    /// Bytes so far, for showing only. Unlike `segments`, it is known even
+    /// when the size isn't; resuming never relies on it.
+    #[serde(default)]
+    pub received: u64,
+    /// The last thing the user should know about this download, like "the
+    /// remote file changed; starting over".
+    #[serde(default)]
+    pub notice: Option<String>,
 }
 
 /// What `dlm add` can set on a new item besides its URL and folder.
@@ -251,6 +270,9 @@ impl DownloadItem {
             headers: Vec::new(),
             cookies: Vec::new(),
             sha256: None,
+            held: false,
+            received: 0,
+            notice: None,
         }
     }
 
@@ -291,7 +313,23 @@ impl DownloadItem {
         }
     }
 
-    /// Bytes on disk so far.
+    /// Bytes so far, also when the size is unknown. Use this for showing.
+    pub fn bytes_done(&self) -> u64 {
+        if self.segments.is_empty() {
+            self.received
+        } else {
+            self.downloaded()
+        }
+    }
+
+    /// All bytes are in and the SHA-256 is being checked.
+    pub fn is_verifying(&self) -> bool {
+        self.status == DownloadStatus::Downloading
+            && self.sha256.is_some()
+            && self.total_size == Some(self.bytes_done())
+    }
+
+    /// Bytes on disk so far, counted by segment: what a resume can rely on.
     pub fn downloaded(&self) -> u64 {
         self.segments.iter().map(|s| s.downloaded).sum()
     }
@@ -367,6 +405,19 @@ mod tests {
     }
 
     #[test]
+    fn old_state_file_loads_not_held() {
+        let path = temp_file("v031");
+        sample().save(&path).unwrap();
+        // The same file as an older dlm wrote it: no `held` at all.
+        let mut json: serde_json::Value =
+            serde_json::from_str(&std::fs::read_to_string(&path).unwrap()).unwrap();
+        let item = json["items"][0].as_object_mut().unwrap();
+        assert!(item.remove("held").is_some(), "held should be saved");
+        std::fs::write(&path, json.to_string()).unwrap();
+        assert!(!AppState::load(&path).unwrap().items[0].held);
+    }
+
+    #[test]
     fn state_file_is_private() {
         use std::os::unix::fs::PermissionsExt;
         let path = temp_file("private");
@@ -433,6 +484,45 @@ mod tests {
         AppState::default().save(&path).unwrap();
         assert!(!AppState::update_item(&path, &sample().items[0]).unwrap());
         assert!(AppState::load(&path).unwrap().items.is_empty());
+    }
+
+    #[test]
+    fn update_item_keeps_hold_made_meanwhile() {
+        let path = temp_file("update-held");
+        sample().save(&path).unwrap();
+        // The runner's copy, taken before the user paused the item.
+        let mut progress = AppState::load(&path).unwrap().items[0].clone();
+        AppState::modify(&path, |state| {
+            state.items[0].held = true;
+            Ok(())
+        })
+        .unwrap();
+
+        progress.segments[0].downloaded = 90;
+        assert!(AppState::update_item(&path, &progress).unwrap());
+
+        let saved = &AppState::load(&path).unwrap().items[0];
+        assert!(saved.held, "saving progress erased the pause");
+        assert_eq!(saved.segments[0].downloaded, 90);
+    }
+
+    #[test]
+    fn claim_clears_notice() {
+        let path = temp_file("claim-notice");
+        let mut state = sample();
+        state.items[0].notice = Some("from the last attempt".into());
+        state.save(&path).unwrap();
+        assert_eq!(AppState::claim(&path, 1).unwrap().unwrap().notice, None);
+    }
+
+    #[test]
+    fn claim_skips_held() {
+        let path = temp_file("claim-held");
+        let mut state = sample();
+        state.items[0].held = true;
+        state.save(&path).unwrap();
+        assert!(AppState::claim(&path, 1).unwrap().is_none());
+        assert_eq!(AppState::load(&path).unwrap(), state);
     }
 
     #[test]
