@@ -5,6 +5,7 @@ pub mod config;
 pub mod downloader;
 pub mod error;
 pub mod limit;
+pub mod lock;
 pub mod probe;
 pub mod progress;
 pub mod queue;

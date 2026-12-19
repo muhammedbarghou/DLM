@@ -1,5 +1,7 @@
 use std::collections::HashSet;
 use std::path::{Path, PathBuf};
+use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::{Duration, Instant};
 
 use dlm_core::config::Config;
@@ -56,13 +58,25 @@ async fn run(
     limiter: RateLimiter,
     cancel: watch::Receiver<bool>,
 ) -> (QueueSummary, Vec<QueueEvent>) {
+    let options = RunOptions {
+        parallel,
+        limiter,
+        keep_running: None,
+    };
+    run_with(state, options, cancel).await
+}
+
+async fn run_with(
+    state: &Path,
+    options: RunOptions,
+    cancel: watch::Receiver<bool>,
+) -> (QueueSummary, Vec<QueueEvent>) {
     let config = Config {
         retries: 0,
         ..Config::default()
     };
     let client = build_client(&config).unwrap();
     let (tx, mut rx) = mpsc::unbounded_channel();
-    let options = RunOptions { parallel, limiter };
     let summary = tokio::time::timeout(
         Duration::from_secs(20),
         run_queue(client, state.to_path_buf(), config, options, tx, cancel),
@@ -533,4 +547,99 @@ async fn cancelled_run_starts_nothing() {
     assert!(summary.paused);
     assert_eq!(status_of(&state, 1), DownloadStatus::Queued);
     assert!(server.received_requests().await.unwrap().is_empty());
+}
+
+/// Runs the queue like the daemon does while `user` acts, then cancels it.
+async fn run_daemon(state: &Path, user: impl Future<Output = ()>) -> Vec<QueueEvent> {
+    let (cancel_tx, cancel) = watch::channel(false);
+    let options = RunOptions {
+        parallel: 1,
+        limiter: RateLimiter::unlimited(),
+        keep_running: Some(Duration::from_millis(100)),
+    };
+    let user = async {
+        user.await;
+        cancel_tx.send(true).unwrap();
+    };
+    let ((summary, events), ()) = tokio::join!(run_with(state, options, cancel), user);
+    assert!(summary.paused, "only cancelling ends it");
+    events
+}
+
+#[tokio::test]
+async fn keep_running_downloads_item_added_to_empty_queue() {
+    let server = MockServer::start().await;
+    let (dir, state) = temp_dir("keep-add");
+    serve(&server, "/1.bin", 200, body(1, 1000), Duration::ZERO).await;
+    run_daemon(&state, async {
+        tokio::time::sleep(Duration::from_millis(300)).await;
+        add(&state, format!("{}/1.bin", server.uri()), &dir, None);
+        wait_for(&state, 1, DownloadStatus::Completed).await;
+    })
+    .await;
+    assert_eq!(std::fs::read(dir.join("1.bin")).unwrap(), body(1, 1000));
+}
+
+#[tokio::test]
+async fn keep_running_idle_cancel_returns_quickly() {
+    let (_dir, state) = temp_dir("keep-idle");
+    let start = Instant::now();
+    run_daemon(&state, tokio::time::sleep(Duration::from_millis(200))).await;
+    assert!(start.elapsed() < Duration::from_secs(1));
+}
+
+/// Answers 503 until `up` is true, then serves the file.
+async fn serve_when_up(server: &MockServer, at: &str, up: Arc<AtomicBool>) {
+    Mock::given(path(at))
+        .respond_with(move |_: &Request| {
+            if up.load(Ordering::Relaxed) {
+                ResponseTemplate::new(200).set_body_bytes(body(1, 1000))
+            } else {
+                ResponseTemplate::new(503)
+            }
+        })
+        .mount(server)
+        .await;
+}
+
+#[tokio::test]
+async fn keep_running_retries_temporary_failure() {
+    let server = MockServer::start().await;
+    let (dir, state) = temp_dir("keep-retry");
+    let up = Arc::new(AtomicBool::new(false));
+    serve_when_up(&server, "/1.bin", up.clone()).await;
+    add(&state, format!("{}/1.bin", server.uri()), &dir, None);
+    run_daemon(&state, async {
+        wait_for(&state, 1, DownloadStatus::Failed).await;
+        up.store(true, Ordering::Relaxed);
+        wait_for(&state, 1, DownloadStatus::Completed).await;
+    })
+    .await;
+}
+
+fn finished_count(events: &[QueueEvent]) -> usize {
+    events
+        .iter()
+        .filter(|e| matches!(e, QueueEvent::Finished { .. }))
+        .count()
+}
+
+#[tokio::test]
+async fn keep_running_does_not_retry_404() {
+    let server = MockServer::start().await;
+    let (dir, state) = temp_dir("keep-404");
+    serve(&server, "/1.bin", 404, Vec::new(), Duration::ZERO).await;
+    add(&state, format!("{}/1.bin", server.uri()), &dir, None);
+    let events = run_daemon(&state, tokio::time::sleep(Duration::from_millis(2500))).await;
+    assert_eq!(finished_count(&events), 1);
+}
+
+#[tokio::test]
+async fn without_keep_running_no_retry() {
+    let server = MockServer::start().await;
+    let (dir, state) = temp_dir("no-retry");
+    serve_when_up(&server, "/1.bin", Arc::default()).await;
+    add(&state, format!("{}/1.bin", server.uri()), &dir, None);
+    let (summary, events) = run_simple(&state, 1).await;
+    assert_eq!((summary.failed, finished_count(&events)), (1, 1));
 }

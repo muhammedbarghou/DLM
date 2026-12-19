@@ -149,6 +149,7 @@ impl Session {
         let options = RunOptions {
             parallel: self.parallel,
             limiter: RateLimiter::new(self.app.limit),
+            keep_running: None,
         };
         let handle = tokio::spawn(run_queue(
             build_client(&self.config)?,

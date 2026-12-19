@@ -152,7 +152,7 @@ fn open_lock_file(path: &Path) -> Result<std::fs::File> {
         .map_err(|e| lock_error(path, e))
 }
 
-fn lock_error(path: &Path, error: std::io::Error) -> Error {
+pub(crate) fn lock_error(path: &Path, error: std::io::Error) -> Error {
     Error::State(format!(
         "{}: {error} (check that the folder exists and you can write to it)",
         path.display()
