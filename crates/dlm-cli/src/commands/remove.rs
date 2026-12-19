@@ -16,7 +16,7 @@ pub fn run(id: u32, delete_file: bool) -> Result<ExitCode> {
             && try_lock(&start_lock)?.is_none()
         {
             return Err(Error::Busy(format!(
-                "#{id} is downloading now; stop `dlm start` (Ctrl+C) first, then remove it"
+                "#{id} is downloading now; run `dlm pause {id}` first"
             )));
         }
         let item = state.remove(id)?;

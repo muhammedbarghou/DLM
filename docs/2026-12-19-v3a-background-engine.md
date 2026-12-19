@@ -74,7 +74,7 @@
   | Case | Text |
   |---|---|
   | One changed | `Paused #3  a.iso` / `Resumed #3  a.iso` |
-  | One unchanged | `#3 is already paused` / `#3 is not paused` |
+  | One unchanged | `#3 is already paused` / `Nothing to resume: #3 already downloads with the queue` (an interrupted item also shows as Paused, so "not paused" would confuse) |
   | All | `Paused 2 downloads` / `Resumed 2 downloads` (`1 download`) |
   | Resumed, and nothing holds the lock | extra line: ``Run `dlm start` to download.`` |
 

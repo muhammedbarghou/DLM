@@ -3,7 +3,9 @@ pub mod clear;
 pub mod config;
 pub mod get;
 pub mod list;
+pub mod pause;
 pub mod remove;
+pub mod resume;
 pub mod start;
 
 use std::path::{Path, PathBuf};
@@ -11,7 +13,7 @@ use std::path::{Path, PathBuf};
 use anyhow::{Context, Result};
 use dlm_core::probe::sanitize_file_name;
 use dlm_core::request::{parse_cookie, parse_header};
-use dlm_core::state::{AppState, state_path};
+use dlm_core::state::{AppState, DownloadStatus, state_path, try_lock};
 use tokio::sync::watch;
 
 /// Where the state file lives.
@@ -29,6 +31,45 @@ pub fn load_state() -> Result<(PathBuf, AppState)> {
 /// Held by `dlm start` for its whole run, so only one downloads at a time.
 pub fn start_lock_path(state_file: &Path) -> PathBuf {
     state_file.with_file_name("dlm.lock")
+}
+
+/// Whether a `dlm start` or `dlm tui` is downloading the queue right now.
+pub fn queue_is_running(state_file: &Path) -> dlm_core::error::Result<bool> {
+    Ok(try_lock(&start_lock_path(state_file))?.is_none())
+}
+
+/// `1 download`, `2 downloads`.
+pub fn downloads(count: usize) -> String {
+    let plural = if count == 1 { "" } else { "s" };
+    format!("{count} download{plural}")
+}
+
+/// The name to show for item `id`; empty if it doesn't exist.
+pub fn name_of(state: &AppState, id: u32) -> String {
+    state
+        .index_of(id)
+        .map(|index| state.items[index].display_name())
+        .unwrap_or_default()
+}
+
+/// Says how many unfinished items the user has paused; `None` if none.
+pub fn held_message(state: &AppState) -> Option<String> {
+    let held = state
+        .items
+        .iter()
+        .filter(|i| i.held && i.status != DownloadStatus::Completed)
+        .count();
+    let (verb, them) = if held == 1 {
+        ("is", "it")
+    } else {
+        ("are", "them")
+    };
+    (held > 0).then(|| {
+        format!(
+            "{} {verb} paused. Run `dlm resume` to continue {them}.",
+            downloads(held)
+        )
+    })
 }
 
 /// `--name`, made safe; an error if nothing usable is left.
@@ -65,4 +106,31 @@ pub fn cancel_on_ctrl_c() -> watch::Receiver<bool> {
         }
     });
     rx
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn held_message_counts_unfinished_items() {
+        let mut state = AppState::default();
+        for url in ["https://x.test/a", "https://x.test/b", "https://x.test/c"] {
+            state.add(url, None, "/tmp".into(), None).unwrap();
+        }
+        assert_eq!(held_message(&state), None);
+        state.items[0].held = true;
+        // Finished just before the pause could stop it.
+        state.items[2].held = true;
+        state.items[2].status = DownloadStatus::Completed;
+        assert_eq!(
+            held_message(&state).as_deref(),
+            Some("1 download is paused. Run `dlm resume` to continue it.")
+        );
+        state.items[1].held = true;
+        assert_eq!(
+            held_message(&state).as_deref(),
+            Some("2 downloads are paused. Run `dlm resume` to continue them.")
+        );
+    }
 }
