@@ -37,7 +37,7 @@ The project has two equal goals: a tool Muhammed uses daily, and learning Rust (
 | v2 T5 | The `Mode::AddUrl` key handling (Claude writes it, by choice) |
 | Release T1 | The two crate descriptions (defaults chosen) |
 | v3a T1 | `hold` and `release` (Claude writes it, by choice) |
-| v3a T4 | `changes` |
+| v3a T4 | `changes` (Claude writes it, by choice) |
 | Release T2 | `scripts/check-release-tag.sh` (Claude writes it, by choice) |
 
 ## Code rules

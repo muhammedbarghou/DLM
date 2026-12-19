@@ -2,6 +2,7 @@ pub mod add;
 pub mod clear;
 pub mod config;
 pub mod daemon;
+pub mod follow;
 pub mod get;
 pub mod list;
 pub mod pause;
@@ -87,6 +88,13 @@ pub fn held_message(state: &AppState) -> Option<String> {
             downloads(held)
         )
     })
+}
+
+/// The summary line when `failed` of `total` downloads failed.
+pub fn failed_message(failed: usize, total: usize) -> String {
+    format!(
+        "{failed} of {total} downloads failed. Run `dlm start` to retry, or `dlm remove <id>` to drop one."
+    )
 }
 
 /// `--name`, made safe; an error if nothing usable is left.

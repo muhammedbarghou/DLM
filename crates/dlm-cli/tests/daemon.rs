@@ -257,3 +257,106 @@ async fn output_has_no_url() {
     assert!(!output.contains("secret"), "{output}");
     assert!(!output.contains("private"), "{output}");
 }
+
+// `dlm start` while the daemon runs: a view of its downloads.
+
+fn text(bytes: &[u8]) -> String {
+    String::from_utf8_lossy(bytes).into_owned()
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn start_shows_daemon_downloads() {
+    let (server, home) = (file_server().await, Home::new("view"));
+    let _daemon = home.daemon(&["--limit", "200K"]).await;
+    home.add(&format!("{}/f.bin", server.uri()));
+    let mut view = home.spawn(&["start"], "view.log");
+    assert_eq!(view.wait().await.code(), Some(0), "{}", view.output());
+    // It ended because the download did, not before.
+    assert_eq!(home.item().unwrap().status, DownloadStatus::Completed);
+    home.assert_file_complete();
+
+    let again = home.dlm(&["start"]);
+    assert_eq!(again.status.code(), Some(0));
+    assert_eq!(text(&again.stdout), "Nothing to download\n");
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn start_retries_failed_items() {
+    let (server, home) = (MockServer::start().await, Home::new("view-retry"));
+    let _daemon = home.daemon(&[]).await;
+    home.add(&format!("{}/f.bin", server.uri())); // 404 for now
+    home.wait_for(DownloadStatus::Failed).await;
+    Mock::given(path("/f.bin"))
+        .respond_with(ResponseTemplate::new(200).set_body_bytes(data()))
+        .mount(&server)
+        .await;
+    let mut view = home.spawn(&["start"], "view.log");
+    assert_eq!(view.wait().await.code(), Some(0), "{}", view.output());
+    home.assert_file_complete();
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn start_exits_1_when_an_item_fails() {
+    let (server, home) = (file_server().await, Home::new("view-fail"));
+    let _daemon = home.daemon(&[]).await;
+    home.add(&format!("{}/missing", server.uri()));
+    let mut view = home.spawn(&["start"], "view.log");
+    assert_eq!(view.wait().await.code(), Some(1));
+    let output = view.output();
+    assert!(output.contains("#1 failed: "), "{output}");
+    assert!(output.contains("404"), "{output}");
+    assert!(output.contains("1 of 1 downloads failed"), "{output}");
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn closing_the_view_keeps_downloading() {
+    let (server, home) = (file_server().await, Home::new("view-close"));
+    let _daemon = home.daemon(&["--limit", "100K"]).await;
+    home.add(&format!("{}/f.bin", server.uri()));
+    home.wait_until_partly_done().await;
+    let mut view = home.spawn(&["start"], "view.log");
+    tokio::time::sleep(Duration::from_millis(700)).await;
+    view.signal("-INT");
+    assert_eq!(view.wait().await.code(), Some(130));
+    assert!(view.output().contains("Downloads continue"));
+    assert_eq!(home.item().unwrap().status, DownloadStatus::Downloading);
+    home.wait_for(DownloadStatus::Completed).await;
+    home.assert_file_complete();
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn view_ends_when_daemon_stops() {
+    let (server, home) = (file_server().await, Home::new("view-stop"));
+    home.add(&format!("{}/f.bin", server.uri()));
+    let daemon = home.daemon(&SLOW).await;
+    home.wait_until_partly_done().await;
+    let mut view = home.spawn(&["start"], "view.log");
+    tokio::time::sleep(Duration::from_millis(700)).await;
+    daemon.signal("-TERM");
+    assert_eq!(view.wait().await.code(), Some(1));
+    let output = view.output();
+    assert!(output.contains("The daemon stopped"), "{output}");
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn start_rejects_limit_with_daemon() {
+    let home = Home::new("view-limit");
+    let _daemon = home.daemon(&[]).await;
+    for args in [["start", "--limit", "1M"], ["start", "--parallel", "2"]] {
+        let output = home.dlm(&args);
+        assert_eq!(output.status.code(), Some(1));
+        let error = text(&output.stderr);
+        assert!(error.contains("the daemon is running"), "{error}");
+    }
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn start_with_only_paused_items() {
+    let home = Home::new("view-paused");
+    home.add("https://x.test/a.iso");
+    assert!(home.dlm(&["pause"]).status.success());
+    let _daemon = home.daemon(&[]).await;
+    let output = home.dlm(&["start"]);
+    assert_eq!(output.status.code(), Some(0));
+    assert!(text(&output.stdout).contains("dlm resume"), "{output:?}");
+}

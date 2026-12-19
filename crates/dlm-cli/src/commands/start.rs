@@ -5,7 +5,7 @@ use std::process::ExitCode;
 use anyhow::Result;
 use dlm_core::config::Config;
 use dlm_core::limit::RateLimiter;
-use dlm_core::lock::LockKind;
+use dlm_core::lock::{LockKind, lock_holder};
 use dlm_core::probe::build_client;
 use dlm_core::runner::{RunOptions, run_queue};
 use dlm_core::state::AppState;
@@ -15,8 +15,11 @@ use crate::StartArgs;
 use crate::ui;
 
 pub async fn run(args: StartArgs) -> Result<ExitCode> {
-    let config = Config::load()?;
     let path = super::state_file()?;
+    if lock_holder(&super::start_lock_path(&path))? == Some(LockKind::Daemon) {
+        return super::follow::run(args).await;
+    }
+    let config = Config::load()?;
     // Held until this function returns; the OS releases it if dlm dies.
     let _running = super::take_queue_lock(&path, LockKind::Start).await?;
     let state = AppState::load(&path)?;
@@ -41,11 +44,8 @@ pub async fn run(args: StartArgs) -> Result<ExitCode> {
     let summary = summary?;
 
     if summary.failed > 0 {
-        eprintln!(
-            "{} of {} downloads failed. Run `dlm start` to retry, or `dlm remove <id>` to drop one.",
-            summary.failed,
-            summary.completed + summary.failed
-        );
+        let total = summary.completed + summary.failed;
+        eprintln!("{}", super::failed_message(summary.failed, total));
     }
     // Ctrl+C wins over failures: exit 130 even if something also failed.
     if summary.paused {
