@@ -81,6 +81,11 @@ Exit codes, all **[C]**:
 4. "Tried once per run" remains, with three ways back in: the item is `Queued` again (`resume`), it stopped because of a pause that has since been cleared, or its network retry is due.
 5. `QueueSummary::paused` becomes true only when the whole run is stopped. Otherwise, pausing one item would make `dlm start` exit with 130.
 
+**Added after the final review [C]:**
+
+- A run starts by marking items a crash left `Downloading` as `Paused`. Nobody works on them, and otherwise `remove` would refuse and a held one would never stop.
+- If an item's last state can't be saved (a full disk, say), it is written again every second. With `keep_running`, the run puts up with an unusable state file for 30 seconds before it ends with an error.
+
 **Network retry [C]:** only with `keep_running`, an item that failed from a network error, HTTP 429 or HTTP 5xx is tried again after 60 seconds, for as long as it keeps failing that way. Without this, a daemon that starts at login before Wi-Fi connects would mark every download failed and stop. Other failures (404, wrong checksum, full disk) wait for `dlm resume`.
 
 ### Live progress without events

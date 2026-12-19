@@ -355,6 +355,7 @@ async fn run(
             // into the same bad file, so the next run starts from zero.
             tokio::fs::remove_file(&part).await?;
             item.segments.clear();
+            item.received = 0;
             return Err(Error::ChecksumMismatch { expected, actual });
         }
     }

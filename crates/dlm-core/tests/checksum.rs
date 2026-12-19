@@ -110,6 +110,7 @@ async fn mismatch_fails_deletes_part_and_restarts_next_time() {
     assert_eq!(item.status, DownloadStatus::Failed);
     assert!(!item.part_path().unwrap().exists());
     assert!(item.segments.is_empty());
+    assert_eq!(item.bytes_done(), 0, "viewers would show it as done");
     assert!(item.file_path().is_some_and(|p| !p.exists()));
 
     server.reset().await;

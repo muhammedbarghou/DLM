@@ -51,7 +51,9 @@ pub async fn take_lock(path: &Path, kind: LockKind) -> Result<Option<File>> {
 
 /// Who is downloading the queue right now; `None` if nobody is.
 pub fn lock_holder(path: &Path) -> Result<Option<LockKind>> {
-    if try_lock(path)?.is_some() {
+    if let Some(free) = try_lock(path)? {
+        // Forget who had it: an older dlm that takes it next writes nothing.
+        free.set_len(0).map_err(|e| lock_error(path, e))?;
         return Ok(None);
     }
     let text = std::fs::read_to_string(path).map_err(|e| lock_error(path, e))?;
@@ -99,6 +101,16 @@ mod tests {
     fn lock_without_kind_is_start() {
         // dlm 0.3.1 and older write nothing into the file.
         let path = lock_path("old");
+        let _lock = try_lock(&path).unwrap().unwrap();
+        assert_eq!(lock_holder(&path).unwrap(), Some(LockKind::Start));
+    }
+
+    #[tokio::test]
+    async fn kind_of_an_earlier_holder_is_forgotten() {
+        let path = lock_path("stale");
+        drop(take_lock(&path, LockKind::Daemon).await.unwrap());
+        assert_eq!(lock_holder(&path).unwrap(), None);
+        // An older dlm takes it now and writes nothing.
         let _lock = try_lock(&path).unwrap().unwrap();
         assert_eq!(lock_holder(&path).unwrap(), Some(LockKind::Start));
     }

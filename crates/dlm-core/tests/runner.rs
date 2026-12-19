@@ -643,3 +643,108 @@ async fn without_keep_running_no_retry() {
     let (summary, events) = run_simple(&state, 1).await;
     assert_eq!((summary.failed, finished_count(&events)), (1, 1));
 }
+
+fn set_status(state: &Path, id: u32, status: DownloadStatus) {
+    AppState::modify(state, |s| {
+        let index = s.index_of(id).unwrap();
+        s.items[index].status = status;
+        Ok(())
+    })
+    .unwrap();
+}
+
+#[tokio::test]
+async fn items_left_downloading_by_a_crash_are_reset() {
+    let server = MockServer::start().await;
+    let (dir, state) = temp_dir("crash-leftovers");
+    let slow = Duration::from_secs(10);
+    serve(&server, "/1.bin", 200, body(1, 1000), slow).await;
+    for n in 1..=3 {
+        add(&state, format!("{}/{n}.bin", server.uri()), &dir, None);
+        set_status(&state, n, DownloadStatus::Downloading);
+    }
+    hold(&state, 2);
+    // Item 1 takes the only slot; nobody works on the other two.
+    run_daemon(&state, async {
+        tokio::time::sleep(Duration::from_millis(500)).await;
+        assert_eq!(status_of(&state, 1), DownloadStatus::Downloading);
+        assert_eq!(status_of(&state, 2), DownloadStatus::Paused);
+        assert_eq!(status_of(&state, 3), DownloadStatus::Paused);
+    })
+    .await;
+}
+
+#[tokio::test]
+async fn keep_running_survives_a_state_file_it_cannot_write() {
+    use std::os::unix::fs::PermissionsExt;
+    let server = MockServer::start().await;
+    let (dir, state) = temp_dir("unwritable");
+    let out = dir.join("out");
+    for n in 1..=2u8 {
+        serve(&server, &format!("/{n}.bin"), 200, body(n, 1000), DELAY).await;
+        add(&state, format!("{}/{n}.bin", server.uri()), &out, None);
+    }
+    let writable = |yes: bool| {
+        let mode = if yes { 0o755 } else { 0o555 };
+        std::fs::set_permissions(&dir, std::fs::Permissions::from_mode(mode)).unwrap();
+    };
+    std::fs::create_dir(&out).unwrap();
+    run_daemon(&state, async {
+        wait_for(&state, 1, DownloadStatus::Downloading).await;
+        writable(false); // like a full disk: nothing can be saved
+        tokio::time::sleep(Duration::from_millis(2000)).await;
+        writable(true);
+        // How item 1 ended is saved after all, and the queue goes on.
+        wait_for(&state, 1, DownloadStatus::Failed).await;
+        wait_for(&state, 2, DownloadStatus::Completed).await;
+        AppState::modify(&state, |s| s.release(1)).unwrap();
+        wait_for(&state, 1, DownloadStatus::Completed).await;
+    })
+    .await;
+}
+
+/// The clock is simulated: waiting takes no real time.
+#[tokio::test(start_paused = true)]
+async fn keep_running_gives_up_on_a_broken_state_file() {
+    let (_dir, state) = temp_dir("broken-state");
+    let config = Config::default();
+    let client = build_client(&config).unwrap();
+    let options = RunOptions {
+        parallel: 1,
+        limiter: RateLimiter::unlimited(),
+        keep_running: Some(Duration::from_secs(60)),
+    };
+    let (events, _rx) = mpsc::unbounded_channel();
+    let (_cancel_tx, cancel) = watch::channel(false);
+    let breaking = async {
+        tokio::time::sleep(Duration::from_secs(5)).await;
+        std::fs::write(&state, "{ not json").unwrap();
+    };
+    let start = tokio::time::Instant::now();
+    let run = run_queue(client, state.clone(), config, options, events, cancel);
+    let (result, ()) = tokio::join!(run, breaking);
+    assert!(result.unwrap_err().to_string().contains("state file"));
+    let waited = start.elapsed();
+    assert!(waited > Duration::from_secs(20), "{waited:?}");
+    assert!(waited < Duration::from_secs(60), "{waited:?}");
+}
+
+#[tokio::test]
+async fn failure_fixed_by_resume_is_not_counted() {
+    let server = MockServer::start().await;
+    let (dir, state) = temp_dir("fixed-failure");
+    let up = Arc::new(AtomicBool::new(false));
+    serve_when_up(&server, "/1.bin", up.clone()).await;
+    let slow = Duration::from_millis(1500);
+    serve(&server, "/2.bin", 200, body(2, 1000), slow).await;
+    for n in 1..=2 {
+        add(&state, format!("{}/{n}.bin", server.uri()), &dir, None);
+    }
+    let user = async {
+        wait_for(&state, 1, DownloadStatus::Failed).await;
+        up.store(true, Ordering::Relaxed);
+        AppState::modify(&state, |s| s.release(1)).unwrap();
+    };
+    let ((summary, _), ()) = tokio::join!(run_simple(&state, 2), user);
+    assert_eq!((summary.completed, summary.failed), (2, 0));
+}
