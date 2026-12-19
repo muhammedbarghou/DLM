@@ -56,13 +56,13 @@ impl AppState {
         before - self.items.len()
     }
 
-    /// IDs `dlm start` should download, in ID order: everything not completed,
+    /// IDs `dlm start` should download, in ID order: everything not completed or held,
     /// including failed items (they resume) and items left `Downloading` by a crash.
     pub fn pending_ids(&self) -> Vec<u32> {
         let mut ids: Vec<u32> = self
             .items
             .iter()
-            .filter(|i| i.status != DownloadStatus::Completed)
+            .filter(|i| i.status != DownloadStatus::Completed && !i.held)
             .map(|i| i.id)
             .collect();
         ids.sort_unstable();
@@ -166,6 +166,15 @@ mod tests {
         state.items[2].status = DownloadStatus::Paused;
         assert_eq!(state.pending_ids(), vec![2, 3, 4]);
         assert_eq!(state.index_of(3), Some(2));
+    }
+
+    #[test]
+    fn pending_ids_skips_held() {
+        let mut state = AppState::default();
+        add(&mut state, "https://x.test/a");
+        add(&mut state, "https://x.test/b");
+        state.items[0].held = true;
+        assert_eq!(state.pending_ids(), vec![2]);
     }
 
     #[test]

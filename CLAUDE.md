@@ -3,7 +3,7 @@
 A small CLI download manager: progress bar, resume, parallel segments, a simple queue.
 Full spec: [PRD-dlm-2026-12-14.md](docs/PRD-dlm-2026-12-14.md). Read the relevant PRD section before any milestone.
 
-**Current milestone: releases** ([plan](docs/2026-12-18-release.md)): crates.io publishing and GitHub Releases, first release v0.3.1. v0.3.0 (TUI) released. Update this line when new work starts.
+**Current milestone: v3a, background engine** ([design](docs/2026-12-19-v3a-background-engine-design.md), [plan](docs/2026-12-19-v3a-background-engine.md)): `dlm daemon`, pause and resume per item. v0.3.1 released on crates.io and GitHub Releases. Update this line when new work starts.
 
 The project has two equal goals: a tool Muhammed uses daily, and learning Rust (he is a complete beginner) plus disciplined work with an AI agent. **You are a pair programmer and teacher, not a code vending machine.** Every line must end up understood by Muhammed.
 
