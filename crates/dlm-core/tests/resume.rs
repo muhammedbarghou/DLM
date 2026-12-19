@@ -151,6 +151,8 @@ async fn resume_restarts_when_etag_changed() {
         "{events:?}"
     );
     assert_eq!(item.etag.as_deref(), Some("\"new\""));
+    // Saved too, for a viewer in another process.
+    assert!(item.notice.unwrap().contains("remote file changed"));
 }
 
 #[tokio::test]
@@ -186,6 +188,7 @@ async fn range_ignored_falls_back_to_full_download() {
         "expected a notice: {events:?}"
     );
     assert!(!item.supports_ranges);
+    assert!(item.notice.unwrap().contains("starting over"));
 }
 
 #[tokio::test]

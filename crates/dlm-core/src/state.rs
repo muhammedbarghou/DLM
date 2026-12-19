@@ -73,6 +73,7 @@ impl AppState {
             let item = state.items.iter_mut().find(|i| i.id == id && !i.held);
             Ok(item.map(|item| {
                 item.status = DownloadStatus::Downloading;
+                item.notice = None;
                 item.clone()
             }))
         })
@@ -226,6 +227,14 @@ pub struct DownloadItem {
     /// `dlm resume`. Only commands change it, never the queue runner.
     #[serde(default)]
     pub held: bool,
+    /// Bytes so far, for showing only. Unlike `segments`, it is known even
+    /// when the size isn't; resuming never relies on it.
+    #[serde(default)]
+    pub received: u64,
+    /// The last thing the user should know about this download, like "the
+    /// remote file changed; starting over".
+    #[serde(default)]
+    pub notice: Option<String>,
 }
 
 /// What `dlm add` can set on a new item besides its URL and folder.
@@ -262,6 +271,8 @@ impl DownloadItem {
             cookies: Vec::new(),
             sha256: None,
             held: false,
+            received: 0,
+            notice: None,
         }
     }
 
@@ -302,7 +313,23 @@ impl DownloadItem {
         }
     }
 
-    /// Bytes on disk so far.
+    /// Bytes so far, also when the size is unknown. Use this for showing.
+    pub fn bytes_done(&self) -> u64 {
+        if self.segments.is_empty() {
+            self.received
+        } else {
+            self.downloaded()
+        }
+    }
+
+    /// All bytes are in and the SHA-256 is being checked.
+    pub fn is_verifying(&self) -> bool {
+        self.status == DownloadStatus::Downloading
+            && self.sha256.is_some()
+            && self.total_size == Some(self.bytes_done())
+    }
+
+    /// Bytes on disk so far, counted by segment: what a resume can rely on.
     pub fn downloaded(&self) -> u64 {
         self.segments.iter().map(|s| s.downloaded).sum()
     }
@@ -477,6 +504,15 @@ mod tests {
         let saved = &AppState::load(&path).unwrap().items[0];
         assert!(saved.held, "saving progress erased the pause");
         assert_eq!(saved.segments[0].downloaded, 90);
+    }
+
+    #[test]
+    fn claim_clears_notice() {
+        let path = temp_file("claim-notice");
+        let mut state = sample();
+        state.items[0].notice = Some("from the last attempt".into());
+        state.save(&path).unwrap();
+        assert_eq!(AppState::claim(&path, 1).unwrap().unwrap().notice, None);
     }
 
     #[test]

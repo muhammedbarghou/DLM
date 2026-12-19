@@ -178,6 +178,7 @@ async fn downloads_without_content_length() {
         file_name: "stream.bin".into(),
         total: None
     }));
+    assert_eq!(item.bytes_done(), 50_000);
 }
 
 #[tokio::test]
