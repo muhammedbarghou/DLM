@@ -13,6 +13,7 @@ use anyhow::Result;
 use dlm_core::config::Config;
 use dlm_core::error::Error;
 use dlm_core::limit::RateLimiter;
+use dlm_core::lock::{LockKind, take_lock};
 use dlm_core::probe::{build_client, validate_url};
 use dlm_core::progress::QueueEvent;
 use dlm_core::runner::{QueueSummary, RunOptions, run_queue};
@@ -121,7 +122,7 @@ impl Session {
     pub async fn perform(&mut self, action: Action) -> Result<bool> {
         match action {
             Action::None => {}
-            Action::Start => self.start()?,
+            Action::Start => self.start().await?,
             Action::Pause => self.pause(),
             Action::Quit if self.runner.is_none() => return Ok(true),
             Action::Quit | Action::QuitAfterPause => {
@@ -136,11 +137,11 @@ impl Session {
         Ok(false)
     }
 
-    fn start(&mut self) -> Result<()> {
+    async fn start(&mut self) -> Result<()> {
         if self.runner.is_some() {
             return Ok(());
         }
-        let Some(lock) = try_lock(&self.lock_path)? else {
+        let Some(lock) = take_lock(&self.lock_path, LockKind::Tui).await? else {
             self.app.status_line = Some("another dlm start is running".into());
             return Ok(());
         };

@@ -2,12 +2,13 @@
 
 use std::process::ExitCode;
 
-use anyhow::{Context, Result};
+use anyhow::Result;
 use dlm_core::config::Config;
 use dlm_core::limit::RateLimiter;
+use dlm_core::lock::LockKind;
 use dlm_core::probe::build_client;
 use dlm_core::runner::{RunOptions, run_queue};
-use dlm_core::state::{AppState, try_lock};
+use dlm_core::state::AppState;
 use tokio::sync::mpsc;
 
 use crate::StartArgs;
@@ -17,8 +18,7 @@ pub async fn run(args: StartArgs) -> Result<ExitCode> {
     let config = Config::load()?;
     let path = super::state_file()?;
     // Held until this function returns; the OS releases it if dlm dies.
-    let _running = try_lock(&super::start_lock_path(&path))?
-        .context("another `dlm start` is already running")?;
+    let _running = super::take_queue_lock(&path, LockKind::Start).await?;
     let state = AppState::load(&path)?;
     if state.pending_ids().is_empty() {
         let text = super::held_message(&state);

@@ -1,6 +1,7 @@
 pub mod add;
 pub mod clear;
 pub mod config;
+pub mod daemon;
 pub mod get;
 pub mod list;
 pub mod pause;
@@ -8,9 +9,11 @@ pub mod remove;
 pub mod resume;
 pub mod start;
 
+use std::fs::File;
 use std::path::{Path, PathBuf};
 
-use anyhow::{Context, Result};
+use anyhow::{Context, Result, bail};
+use dlm_core::lock::{LockKind, lock_holder, take_lock};
 use dlm_core::probe::sanitize_file_name;
 use dlm_core::request::{parse_cookie, parse_header};
 use dlm_core::state::{AppState, DownloadStatus, state_path, try_lock};
@@ -28,12 +31,26 @@ pub fn load_state() -> Result<(PathBuf, AppState)> {
     Ok((path, state))
 }
 
-/// Held by `dlm start` for its whole run, so only one downloads at a time.
+/// Held by `dlm start`, `dlm tui` or `dlm daemon` for its whole run, so only one downloads at a time.
 pub fn start_lock_path(state_file: &Path) -> PathBuf {
     state_file.with_file_name("dlm.lock")
 }
 
-/// Whether a `dlm start` or `dlm tui` is downloading the queue right now.
+/// Takes the queue lock for this process, or says which dlm has it. Keep the
+/// returned file open for as long as the queue runs.
+pub async fn take_queue_lock(state_file: &Path, kind: LockKind) -> Result<File> {
+    let path = start_lock_path(state_file);
+    if let Some(lock) = take_lock(&path, kind).await? {
+        return Ok(lock);
+    }
+    match lock_holder(&path)? {
+        Some(LockKind::Daemon) => bail!("the dlm daemon is already running"),
+        Some(LockKind::Tui) => bail!("`dlm tui` is downloading the queue; close it first"),
+        Some(LockKind::Start) | None => bail!("another `dlm start` is already running"),
+    }
+}
+
+/// Whether a `dlm start`, `dlm tui` or `dlm daemon` is downloading the queue right now.
 pub fn queue_is_running(state_file: &Path) -> dlm_core::error::Result<bool> {
     Ok(try_lock(&start_lock_path(state_file))?.is_none())
 }

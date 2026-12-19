@@ -25,6 +25,8 @@ enum Command {
     List,
     /// Download all queued and paused items
     Start(StartArgs),
+    /// Keep downloading in the background, including items added later
+    Daemon(StartArgs),
     /// Pause a download, or all of them, until `dlm resume`
     Pause {
         /// ID of the item, as shown by `dlm list`; all items if left out
@@ -116,6 +118,7 @@ async fn main() -> ExitCode {
         Command::Add(args) => commands::add::run(args),
         Command::List => commands::list::run(),
         Command::Start(args) => commands::start::run(args).await,
+        Command::Daemon(args) => commands::daemon::run(args).await,
         Command::Pause { id } => commands::pause::run(id),
         Command::Resume { id } => commands::resume::run(id),
         Command::Remove { id, delete_file } => commands::remove::run(id, delete_file),
