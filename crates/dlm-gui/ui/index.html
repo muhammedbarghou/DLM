@@ -4,6 +4,7 @@
     <meta charset="utf-8" />
     <title>dlm</title>
     <link rel="stylesheet" href="style.css" />
+    <script src="theme.js"></script>
     <script type="module" src="main.js"></script>
   </head>
   <body>
@@ -89,6 +90,75 @@
           </div>
           <button id="more" class="ghost" hidden>Show more</button>
         </main>
+        <div id="settings-page">
+          <h1>Settings</h1>
+          <p id="settings-error" class="error" role="alert" hidden></p>
+          <section>
+            <h2>Downloads</h2>
+            <div class="option folder">
+              <div><b>Folder</b><small>Where new downloads go</small>
+              <small class="error" data-for="folder" role="alert" hidden></small></div>
+              <div class="with-choose"><input name="folder" aria-label="Folder" spellcheck="false" /><button class="outlined choose">Choose</button></div>
+            </div>
+            <div class="option parallel">
+              <div><b>Downloads at once</b><small>1 to 8. The others wait.</small><small class="fixed" hidden>Set when the daemon was started, so it can't be changed here.</small>
+              <small class="error" data-for="parallel" role="alert" hidden></small></div>
+              <input class="short" name="parallel" type="number" min="1" max="8" aria-label="Downloads at once" />
+            </div>
+            <div class="option segments">
+              <div><b>Parts per file</b><small>1 to 16. More can be faster. For downloads that start afterwards.</small>
+              <small class="error" data-for="segments" role="alert" hidden></small></div>
+              <input class="short" name="segments" type="number" min="1" max="16" aria-label="Parts per file" />
+            </div>
+            <div class="option limit">
+              <div><b>Limit the speed</b><small>For all downloads together, in MiB/s</small><small class="fixed" hidden>Set when the daemon was started, so it can't be changed here.</small>
+              <small class="error" data-for="limit" role="alert" hidden></small></div>
+              <input class="short" name="limit" inputmode="numeric" aria-label="Limit in MiB per second" /><input name="limited" type="checkbox" role="switch" aria-label="Limit the speed" />
+            </div>
+          </section>
+          <section>
+            <h2>Background</h2>
+            <div class="option autostart">
+              <div><b>Start with the computer</b><small>Downloads continue when this window is closed, and after a restart</small><div class="broken" hidden><span class="error"></span><button class="outlined repair">Repair</button></div>
+              <small class="error" data-for="autostart" role="alert" hidden></small></div>
+              <input name="autostart" type="checkbox" role="switch" aria-label="Start with the computer" />
+            </div>
+          </section>
+          <section>
+            <h2>Browser</h2>
+            <div class="option">
+              <div>
+                <b>Downloads you click go to dlm</b>
+                <small class="no-browser" hidden>No Brave, Chrome or Chromium found</small>
+                <div class="browsers"></div>
+                <small class="error" data-for="browsers" role="alert" hidden></small>
+              </div>
+              <button class="outlined set-up">Set up</button>
+            </div>
+            <div class="option steps" hidden>
+              <div>
+                <b>Now add the extension, once per browser</b>
+                <ol>
+                  <li>Open brave://extensions or chrome://extensions</li>
+                  <li>Turn on "Developer mode"</li>
+                  <li>Choose "Load unpacked" and pick <code></code></li>
+                </ol>
+                <small>Already added? Press Reload on the extension there.</small>
+              </div>
+            </div>
+          </section>
+          <section>
+            <h2>Appearance</h2>
+            <div class="option">
+              <div><b>Theme</b></div>
+              <div class="choices" role="radiogroup" aria-label="Theme">
+                <label><input type="radio" name="theme" value="system" />System</label>
+                <label><input type="radio" name="theme" value="light" />Light</label>
+                <label><input type="radio" name="theme" value="dark" />Dark</label>
+              </div>
+            </div>
+          </section>
+        </div>
         <aside id="details" aria-label="Details of the download" hidden>
           <div class="file">
             <span class="kind"><svg aria-hidden="true"><use href="#icon-file" /></svg></span>

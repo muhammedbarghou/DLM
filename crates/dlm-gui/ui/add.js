@@ -1,6 +1,7 @@
 // Adding downloads: the field at the top, and the dialog with all options.
 
 import { call, chooseFolder } from "./backend.js";
+import * as list from "./list.js";
 import * as problem from "./problem.js";
 
 const $ = (id) => document.getElementById(id);
@@ -13,6 +14,7 @@ async function add(download) {
     // Something else than mistakes in fields: show it at the link.
     return Array.isArray(errors) ? errors : [{ field: "link", text: String(errors) }];
   }
+  list.choose("All"); // where the new download can be seen
   problem.ensureRunning(); // may take seconds, so nobody waits for it
   return [];
 }

@@ -64,17 +64,21 @@ export function areAllPaused() {
   return unfinished.length > 0 && unfinished.every(({ shown }) => shown === "Paused" || shown === "Pausing");
 }
 
+/** Shows the list, with only what fits `newFilter`. */
+export function choose(newFilter) {
+  document.body.classList.remove("in-settings");
+  filter = newFilter;
+  limit = PAGE;
+  $("scroll").scrollTop = 0;
+  render();
+}
+
 /** `afterRender` brings other parts of the page up to date. */
 export function start(afterRender) {
   onRender = afterRender;
   for (const button of document.querySelectorAll("[data-filter]")) {
     button.title = button.querySelector(".label").textContent; // for the narrow sidebar
-    button.addEventListener("click", () => {
-      filter = button.dataset.filter;
-      limit = PAGE;
-      $("scroll").scrollTop = 0;
-      render();
-    });
+    button.addEventListener("click", () => choose(button.dataset.filter));
   }
   $("more").addEventListener("click", () => {
     limit += PAGE;
@@ -101,7 +105,8 @@ function measure() {
 
 const matches = (item) => filter === "All" || group(item) === filter || item.category === filter;
 
-function render() {
+/** Brings the page up to date. */
+export function render() {
   renderTop();
   renderSidebar();
   renderCards();
@@ -119,6 +124,7 @@ function renderTop() {
 }
 
 function renderSidebar() {
+  const inSettings = document.body.classList.contains("in-settings");
   const counts = { All: queue.items.length };
   for (const item of queue.items) {
     for (const key of [group(item), item.category]) counts[key] = (counts[key] ?? 0) + 1;
@@ -126,8 +132,9 @@ function renderSidebar() {
   for (const button of document.querySelectorAll("[data-filter]")) {
     const key = button.dataset.filter;
     setText(button.querySelector(".count"), counts[key] ?? "");
-    button.ariaCurrent = key === filter ? "true" : null;
+    button.ariaCurrent = key === filter && !inSettings ? "true" : null;
   }
+  $("settings").ariaCurrent = inSettings ? "true" : null;
 }
 
 function renderCards() {

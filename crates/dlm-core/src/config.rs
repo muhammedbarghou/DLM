@@ -135,7 +135,8 @@ impl Config {
 }
 
 /// One setting and its new value, for [`Config::change`].
-#[derive(Debug, Clone, PartialEq)]
+#[derive(Debug, Clone, PartialEq, Deserialize)]
+#[serde(rename_all = "snake_case")]
 pub enum Setting {
     /// Absolute, or starting with `~/`.
     DownloadDir(PathBuf),

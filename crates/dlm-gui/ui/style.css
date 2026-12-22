@@ -30,28 +30,26 @@
   --warning: oklch(0.769 0.165 70);
 }
 
-@media (prefers-color-scheme: dark) {
-  :root {
-    color-scheme: dark;
-    --background: oklch(0.1995 0.0198 262.0232);
-    --foreground: oklch(0.9801 0.0096 252.8096);
-    --card: oklch(0.2417 0.0194 258.3564);
-    --primary: oklch(0.6854 0.1699 252.9926);
-    --primary-foreground: oklch(0.1995 0.0198 262.0232);
-    --secondary: oklch(0.7233 0.1657 159.2353);
-    --muted: oklch(0.2795 0.0204 260.609);
-    --muted-foreground: oklch(0.7005 0.0204 248.1197);
-    --accent: oklch(0.7748 0.1318 201.6395);
-    --destructive: oklch(0.5494 0.1993 25.1156);
-    --border: oklch(0.275 0 0);
-    --input: oklch(0.325 0 0);
-    --ring: oklch(0.556 0 0);
-    --sidebar: oklch(0.205 0 0);
-    --sidebar-foreground: oklch(0.985 0 0);
-    --sidebar-accent: oklch(0.269 0 0);
-    --sidebar-accent-foreground: oklch(0.985 0 0);
-    --sidebar-border: oklch(0.275 0 0);
-  }
+:root[data-theme="dark"] {
+  color-scheme: dark;
+  --background: oklch(0.1995 0.0198 262.0232);
+  --foreground: oklch(0.9801 0.0096 252.8096);
+  --card: oklch(0.2417 0.0194 258.3564);
+  --primary: oklch(0.6854 0.1699 252.9926);
+  --primary-foreground: oklch(0.1995 0.0198 262.0232);
+  --secondary: oklch(0.7233 0.1657 159.2353);
+  --muted: oklch(0.2795 0.0204 260.609);
+  --muted-foreground: oklch(0.7005 0.0204 248.1197);
+  --accent: oklch(0.7748 0.1318 201.6395);
+  --destructive: oklch(0.5494 0.1993 25.1156);
+  --border: oklch(0.275 0 0);
+  --input: oklch(0.325 0 0);
+  --ring: oklch(0.556 0 0);
+  --sidebar: oklch(0.205 0 0);
+  --sidebar-foreground: oklch(0.985 0 0);
+  --sidebar-accent: oklch(0.269 0 0);
+  --sidebar-accent-foreground: oklch(0.985 0 0);
+  --sidebar-border: oklch(0.275 0 0);
 }
 
 /* This page's names, all made from the theme. */
@@ -79,13 +77,11 @@
   --cyb: color-mix(in oklab,var(--accent) 16%,var(--card));
 }
 
-@media (prefers-color-scheme: dark) {
-  :root {
-    --mix: 88%;
-    --track: var(--input);
-    --bad: color-mix(in oklab,var(--destructive) 62%,var(--foreground));
-    --badb: color-mix(in oklab,var(--destructive) 24%,var(--card));
-  }
+:root[data-theme="dark"] {
+  --mix: 88%;
+  --track: var(--input);
+  --bad: color-mix(in oklab,var(--destructive) 62%,var(--foreground));
+  --badb: color-mix(in oklab,var(--destructive) 24%,var(--card));
 }
 
 * {
@@ -874,6 +870,193 @@ dd {
 #details .ends button {
   flex: 1;
   justify-content: center;
+}
+
+/* Settings */
+
+#settings-page {
+  display: none;
+  flex: 1;
+  min-width: 0;
+  padding: 18px 20px;
+  overflow-y: auto;
+}
+
+.in-settings #settings-page {
+  display: block;
+}
+
+.in-settings #scroll,
+.in-settings #details {
+  display: none;
+}
+
+#settings-page h1 {
+  margin: 0 0 14px;
+  font-size: 20px;
+}
+
+#settings-page section {
+  max-width: 680px;
+  margin-bottom: 14px;
+  background: var(--card);
+  border: 1px solid var(--line);
+  border-radius: calc(var(--radius) + 4px);
+  box-shadow: var(--shadow-sm);
+}
+
+#settings-page h2 {
+  margin: 0;
+  padding: 12px 16px;
+  font-size: 14px;
+}
+
+.option {
+  display: flex;
+  align-items: center;
+  gap: 16px;
+  padding: 12px 16px;
+  border-top: 1px solid var(--line);
+}
+
+.option > div:first-child {
+  flex: 1;
+  min-width: 0;
+}
+
+.option b {
+  display: block;
+  font-weight: 600;
+}
+
+.option small.error {
+  color: var(--bad);
+}
+
+.option input:not([type="checkbox"], [type="radio"]) {
+  min-width: 0;
+  padding: 8px 10px;
+  background: var(--win);
+  border: 1px solid var(--line);
+  border-radius: var(--radius);
+}
+
+.option input:disabled {
+  opacity: 0.5;
+}
+
+.option .short {
+  flex: none;
+  width: 80px;
+}
+
+.with-choose {
+  display: flex;
+  gap: 8px;
+  width: 300px;
+}
+
+.with-choose input {
+  flex: 1;
+}
+
+[role="switch"] {
+  position: relative;
+  flex: none;
+  width: 38px;
+  height: 22px;
+  margin: 0;
+  appearance: none;
+  background: var(--ring);
+  border-radius: 20px;
+  cursor: pointer;
+}
+
+[role="switch"]::before {
+  position: absolute;
+  top: 3px;
+  left: 3px;
+  width: 16px;
+  height: 16px;
+  background: #fff;
+  border-radius: 50%;
+  content: "";
+  transition: transform 0.15s;
+}
+
+[role="switch"]:checked {
+  background: var(--ac);
+}
+
+[role="switch"]:checked::before {
+  transform: translateX(16px);
+}
+
+.broken {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  margin-top: 6px;
+  overflow-wrap: anywhere;
+}
+
+.browser {
+  display: flex;
+  gap: 10px;
+  margin-top: 4px;
+}
+
+.browser span:last-child {
+  color: var(--quiet);
+}
+
+.browser.Done span:last-child {
+  color: var(--ok);
+}
+
+.browser.Again span:last-child {
+  color: var(--warn);
+}
+
+.steps ol {
+  margin: 6px 0;
+  padding-left: 20px;
+}
+
+.steps code {
+  overflow-wrap: anywhere;
+  font-family: ui-monospace, monospace;
+}
+
+.choices {
+  display: flex;
+  padding: 3px;
+  background: var(--win);
+  border: 1px solid var(--line);
+  border-radius: var(--radius);
+}
+
+.choices label {
+  display: block;
+  padding: 5px 12px;
+  border-radius: 6px;
+  cursor: pointer;
+  font-weight: 400;
+}
+
+.choices input {
+  position: absolute;
+  opacity: 0;
+}
+
+.choices label:has(:checked) {
+  color: var(--act);
+  background: var(--acb);
+  font-weight: 600;
+}
+
+.choices label:has(:focus-visible) {
+  outline: 2px solid var(--ac);
 }
 
 /* Narrow: only icons in the sidebar, and no "Added" column */

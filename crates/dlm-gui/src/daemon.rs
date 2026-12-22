@@ -22,7 +22,7 @@ const PATIENCE: Duration = Duration::from_secs(3);
 /// this long does a missing file mean that the daemon is an old one.
 const GRACE: Duration = Duration::from_secs(1);
 
-const NO_DLM: &str = "dlm wasn't found next to this window or in your PATH";
+pub const NO_DLM: &str = "dlm wasn't found next to this window or in your PATH";
 
 /// The files and programs involved. Tests put their own in place.
 #[derive(Debug, Clone)]
@@ -31,6 +31,7 @@ pub struct Env {
     pub dlm: Option<PathBuf>,
     pub systemctl: PathBuf,
     pub state_file: PathBuf,
+    pub config_file: PathBuf,
     /// The systemd service from the README; it may not exist.
     pub service_file: PathBuf,
     pub patience: Duration,
@@ -49,6 +50,7 @@ impl Env {
             dlm: find_dlm(&own_exe, &path),
             systemctl: "systemctl".into(),
             state_file: state_path().ok_or_else(home)?,
+            config_file: config.clone(),
             service_file: config_dir.join("systemd/user/dlm.service"),
             patience: PATIENCE,
         })
@@ -381,16 +383,16 @@ fn how_to_replace(env: &Env) -> Fix {
 }
 
 #[cfg(test)]
-mod tests {
+pub(crate) mod tests {
     use super::*;
     use dlm_core::lock::{DaemonInfo, take_lock, write_daemon_info};
     use std::fs;
     use std::os::unix::fs::PermissionsExt;
 
     /// A temporary home with a `dlm` and a `systemctl` that only pretend.
-    struct Home {
-        dir: PathBuf,
-        env: Env,
+    pub(crate) struct Home {
+        pub dir: PathBuf,
+        pub env: Env,
     }
 
     /// Holds the queue lock for a while, like a real daemon.
@@ -407,7 +409,7 @@ is-active) test -e DIR/active ;;
 esac"#;
 
     impl Home {
-        fn new(name: &str) -> Home {
+        pub fn new(name: &str) -> Home {
             let dir = std::env::temp_dir().join(format!("dlm-gui-{}-{name}", std::process::id()));
             let _ = fs::remove_dir_all(&dir);
             fs::create_dir_all(dir.join("data")).unwrap();
@@ -416,6 +418,7 @@ esac"#;
                     dlm: Some(dir.join("dlm")),
                     systemctl: dir.join("systemctl"),
                     state_file: dir.join("data/state.json"),
+                    config_file: dir.join("config.toml"),
                     service_file: dir.join("dlm.service"),
                     patience: Duration::from_millis(1500),
                 },
@@ -426,7 +429,7 @@ esac"#;
             home
         }
 
-        fn program(&self, name: &str, script: &str) -> PathBuf {
+        pub fn program(&self, name: &str, script: &str) -> PathBuf {
             let path = self.dir.join(name);
             let script = script.replace("DIR", self.dir.to_str().unwrap());
             fs::write(&path, format!("#!/bin/sh\n{script}\n")).unwrap();

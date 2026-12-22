@@ -4,6 +4,7 @@
 mod actions;
 mod commands;
 mod daemon;
+mod settings;
 mod view;
 
 use std::sync::Mutex;
@@ -37,7 +38,10 @@ fn main() -> anyhow::Result<()> {
             commands::start_queue,
             commands::restart_daemon,
             commands::use_this_dlm,
-            commands::autostart,
+            commands::settings,
+            commands::change_setting,
+            commands::repair_service,
+            commands::set_up_browsers,
             commands::set_autostart,
             commands::add,
             commands::pause,

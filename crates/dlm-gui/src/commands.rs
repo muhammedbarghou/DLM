@@ -6,13 +6,14 @@
 
 use std::sync::Mutex;
 
-use dlm_core::config::Config;
+use dlm_core::config::{Config, Setting};
 use dlm_core::control;
 use dlm_core::state::{DownloadItem, DownloadStatus};
 use tauri::State;
 
 use crate::actions::{self, FieldError, NewDownload};
-use crate::daemon::{self, Autostart, Env, Problem};
+use crate::daemon::{self, Env, Problem};
+use crate::settings::{self, Settings};
 use crate::view::Queue;
 
 /// What the watcher in `main.rs` saw last.
@@ -60,11 +61,6 @@ pub fn restart_daemon(env: State<Env>) -> Result<(), String> {
 pub fn use_this_dlm(env: State<Env>) -> Result<(), String> {
     daemon::repair_service(&env).map_err(|e| format!("{e:#}"))?;
     daemon::restart(&env)
-}
-
-#[tauri::command(async)]
-pub fn autostart(env: State<Env>) -> Autostart {
-    daemon::autostart(&env)
 }
 
 #[tauri::command(async)]
@@ -124,4 +120,26 @@ pub async fn remove(env: State<'_, Env>, id: u32) -> Result<(), String> {
 #[tauri::command(async)]
 pub fn show_folder(env: State<Env>, id: u32) -> Result<(), String> {
     done(control::show_folder(&env.state_file, id))
+}
+
+/// Everything on the Settings page.
+#[tauri::command(async)]
+pub fn settings(env: State<Env>) -> Result<Settings, String> {
+    settings::read(&env).map_err(|e| format!("{e:#}"))
+}
+
+#[tauri::command(async)]
+pub fn change_setting(env: State<Env>, setting: Setting) -> Result<(), String> {
+    settings::change(&env.config_file, setting)
+}
+
+/// Lets the service start this window's `dlm`, from the next login on.
+#[tauri::command(async)]
+pub fn repair_service(env: State<Env>) -> Result<(), String> {
+    daemon::repair_service(&env).map_err(|e| format!("{e:#}"))
+}
+
+#[tauri::command(async)]
+pub fn set_up_browsers(env: State<Env>) -> Result<(), String> {
+    settings::set_up_browsers(&env).map_err(|e| format!("{e:#}"))
 }
