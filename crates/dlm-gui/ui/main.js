@@ -3,6 +3,7 @@
 
 import { appWindow, call, on } from "./backend.js";
 import * as list from "./list.js";
+import * as problem from "./problem.js";
 
 const $ = (id) => document.getElementById(id);
 
@@ -19,4 +20,6 @@ showShape();
 
 list.start();
 list.firstThenEvents(() => call("queue"), (show) => on("queue", show), list.show);
+list.firstThenEvents(() => call("problem"), (show) => on("problem", show), problem.show);
+problem.start();
 $("version").textContent = await call("version");

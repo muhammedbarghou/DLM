@@ -330,6 +330,29 @@ header {
   height: 15px;
 }
 
+/* The bar that says what is wrong */
+
+#problem {
+  display: flex;
+  align-items: center;
+  gap: 14px;
+  padding: 9px 20px;
+  color: var(--warn);
+  background: var(--warnb);
+  border-bottom: 1px solid var(--line);
+  overflow-wrap: anywhere;
+}
+
+#problem-button {
+  flex: none;
+  margin-left: auto;
+  padding: 5px 12px;
+  color: var(--text);
+  background: var(--card);
+  border: 1px solid var(--line);
+  font-weight: 600;
+}
+
 /* Cards */
 
 main {

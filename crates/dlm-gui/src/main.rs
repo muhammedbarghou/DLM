@@ -2,25 +2,45 @@
 //! behind it. It never downloads anything itself: the daemon does.
 
 mod commands;
+mod daemon;
 mod view;
 
+use std::sync::Mutex;
 use std::time::Duration;
 
+use dlm_core::control::queue_is_running;
+use dlm_core::state::AppState;
+use serde::Serialize;
 use tauri::{AppHandle, Emitter, Manager};
+
+use commands::{Seen, lock};
+use daemon::{Env, Watcher};
 
 /// How often to look whether the queue changed.
 const WATCH_EVERY: Duration = Duration::from_millis(500);
 
 fn main() -> anyhow::Result<()> {
+    let env = Env::of_this_computer()?;
     tauri::Builder::default()
+        .manage(Seen::default())
+        .manage(env.clone())
         // Must be the first plugin: a second start ends here.
         .plugin(tauri_plugin_single_instance::init(|app, _args, _dir| {
             show_window(app);
         }))
-        .invoke_handler(tauri::generate_handler![commands::queue, commands::version])
+        .invoke_handler(tauri::generate_handler![
+            commands::queue,
+            commands::problem,
+            commands::version,
+            commands::start_queue,
+            commands::restart_daemon,
+            commands::use_this_dlm,
+            commands::autostart,
+            commands::set_autostart,
+        ])
         .setup(|app| {
             let app = app.handle().clone();
-            std::thread::spawn(move || watch(&app));
+            std::thread::spawn(move || watch(&app, env));
             Ok(())
         })
         .run(tauri::generate_context!())?;
@@ -36,19 +56,44 @@ fn show_window(app: &AppHandle) {
     }
 }
 
-/// Tells the page about every change in the queue, for as long as dlm runs.
-fn watch(app: &AppHandle) {
-    let mut last = None;
+/// Tells the page about every change in the queue, and when something is
+/// wrong with the downloading, for as long as the window is open.
+fn watch(app: &AppHandle, env: Env) {
+    let seen = app.state::<Seen>();
+    let state_file = env.state_file.clone();
+    let mut watcher = Watcher::new(env);
+    let mut problem = None;
+    let mut running = false;
+    let mut look_who_runs = true;
     loop {
-        // Unreadable for a moment, for example while the disk is full: the
-        // page keeps what it has.
-        if let Ok(queue) = commands::queue()
-            && last.as_ref() != Some(&queue)
-        {
-            // An error means the window is closing.
-            let _ = app.emit("queue", &queue);
-            last = Some(queue);
+        let state = AppState::load(&state_file);
+        // Asking takes the lock for an instant, so not on every round.
+        if look_who_runs {
+            running = queue_is_running(&state_file).unwrap_or(running);
+            problem = watcher.check(&state);
         }
+        look_who_runs = !look_who_runs;
+        // Unreadable: the page keeps what it has, and the bar says why.
+        if let Ok(state) = &state {
+            tell(app, "queue", &seen.queue, Some(view::queue(state, running)));
+        }
+        tell(app, "problem", &seen.problem, problem.clone());
         std::thread::sleep(WATCH_EVERY);
+    }
+}
+
+/// Remembers `new` in `last`, and sends it to the page if it differs.
+fn tell<T: PartialEq + Serialize + Clone>(
+    app: &AppHandle,
+    event: &str,
+    last: &Mutex<Option<T>>,
+    new: Option<T>,
+) {
+    let mut last = lock(last);
+    if *last != new {
+        last.clone_from(&new);
+        drop(last);
+        // An error means the window is closing.
+        let _ = app.emit(event, new);
     }
 }

@@ -6,7 +6,7 @@ use dlm_core::state::{AppState, DownloadItem, DownloadStatus, Finished};
 use serde::Serialize;
 
 /// The queue as the page gets it.
-#[derive(Debug, Clone, PartialEq, Serialize)]
+#[derive(Debug, Clone, Default, PartialEq, Serialize)]
 pub struct Queue {
     pub items: Vec<Item>,
     /// Files finished in the last two days, for "downloaded today".
