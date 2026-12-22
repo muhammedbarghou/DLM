@@ -7,6 +7,7 @@ A small, fast command-line download manager for Linux, written in Rust.
 - Speeds up large downloads by fetching several parts of a file at once.
 - Keeps a simple queue of URLs, and pauses or resumes single downloads.
 - Keeps downloading in the background with the optional `dlm daemon`.
+- Takes over the downloads you click in Brave, Chrome or Chromium, if you want.
 
 ## Install
 
@@ -128,6 +129,29 @@ systemctl --user enable --now dlm
 - **Logging out** stops it, unless you run `loginctl enable-linger` once.
 - **To remove it:** `systemctl --user disable --now dlm`, then delete the `dlm.service` file.
 
+### Download from your browser
+
+With the dlm extension, a click on a download in Brave, Chrome or Chromium goes to dlm. Files behind a login work too.
+
+1. Set up [`dlm daemon`](#keep-downloading-in-the-background), so something is always there to download.
+2. Connect dlm to your browsers:
+
+   ```bash
+   dlm browser install
+   ```
+
+3. Open `brave://extensions` (or `chrome://extensions`), turn on "Developer mode", choose "Load unpacked", and pick the folder the command printed. The browser says that the extension can read data on all sites: it needs that for the cookies of the site you download from.
+
+The extension's button opens a panel with the whole queue. There you can pause, resume and remove downloads, open their folder, or turn catching downloads off. You get a notification when a download finishes or fails. Files go to `download_dir` from the [configuration](#configuration).
+
+**Your browser keeps a download** when dlm can't take it, and the panel says why. For example, dlm isn't running, or the site gives dlm a different file, as with some forms. It also keeps private windows, files a page makes itself, and downloads started by other extensions.
+
+- **After updating dlm:** run `dlm browser install` again and press Reload on the extension.
+- **To remove it:** run `dlm browser remove`, then remove the extension in the browser.
+- **Links that work only once** may fail in dlm, because your browser has already used them. The browser's own download then continues.
+- **After a long pause,** a file behind a login may not resume, because its cookies expired.
+- **Browsers installed as Snap or Flatpak** aren't found.
+
 ### Full-screen view
 
 ```bash
@@ -181,6 +205,7 @@ Command-line options override the config file. An unknown key or a value out of 
 | `~/.config/dlm/config.toml` | Settings (optional) |
 | `~/.local/share/dlm/state.json` | The queue and download progress |
 | `<download folder>/<name>.<id>.part` | A download in progress |
+| `~/.local/share/dlm/extension/` | The browser extension, written by `dlm browser install` |
 
 `dlm` follows the XDG base directory variables (`XDG_CONFIG_HOME`, `XDG_DATA_HOME`).
 
@@ -198,6 +223,9 @@ Command-line options override the config file. An unknown key or a value out of 
 - HTTPS certificates are checked against your system's trusted certificates. This is never turned off.
 - File names from URLs and servers are cleaned up, so a server can't write outside the download folder.
 - `dlm` never runs downloaded files.
+- Only the dlm extension can start `dlm` from the browser. Websites and other extensions can't.
+- Cookies from the browser are stored only in `state.json`, which only your user can read, and are deleted when the download completes.
+- **Your browser doesn't check files that dlm downloads.** Browsers scan some downloads for malware and warn about dangerous ones. Files taken by the extension skip that, so open only files you trust.
 - Before writing, `dlm` checks the disk has room for the rest of the file, and stops with a clear message if it doesn't.
 
 ## Development
