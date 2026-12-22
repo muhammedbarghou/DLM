@@ -161,7 +161,7 @@ The mockup draws its own minimise, maximise and close buttons. On GNOME with Way
 
 CLAUDE.md applies, including the teaching rules.
 
-- **New crates, to be approved with this design:** `tauri` **[M]**, `tauri-build`, `tauri-plugin-dialog` (the folder chooser), `tauri-plugin-single-instance` (one window only), and `toml_edit` (in `dlm-core`, to change a setting without losing comments).
+- **New crates, to be approved with this design:** `tauri` **[M]**, `tauri-build`, `tauri-plugin-dialog` (the folder chooser), and `tauri-plugin-single-instance` (one window only). `toml_edit` was approved too, but isn't needed: the `toml` crate can locate a value in the file.
 - **Tools for development only:** Ubuntu's `libwebkit2gtk-4.1-dev` and the Tauri command-line tool, which builds the `.deb`.
 - `dlm` must still build as one static program without WebKitGTK. The new crate is a workspace member but not a default one, so `cargo build` and `cargo test` without `--workspace` work without those libraries.
 - Works on Ubuntu 24.04 and newer.
