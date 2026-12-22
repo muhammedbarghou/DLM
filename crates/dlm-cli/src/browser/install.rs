@@ -24,6 +24,10 @@ const EXTENSION_FILES: &[(&str, &[u8])] = &[
         include_bytes!("../../extension/manifest.json"),
     ),
     ("icon.png", include_bytes!("../../extension/icon.png")),
+    (
+        "background.js",
+        include_bytes!("../../extension/background.js"),
+    ),
 ];
 
 pub fn run_install() -> Result<ExitCode> {
@@ -266,5 +270,6 @@ mod tests {
         let manifest: Value = serde_json::from_slice(EXTENSION_FILES[0].1).unwrap();
         let shipped = |name: &Value| EXTENSION_FILES.iter().any(|(n, _)| name == n);
         assert!(shipped(&manifest["icons"]["128"]));
+        assert!(shipped(&manifest["background"]["service_worker"]));
     }
 }
