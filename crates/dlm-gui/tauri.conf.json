@@ -24,7 +24,25 @@
   "bundle": {
     "active": true,
     "targets": ["deb"],
-    "category": "Network",
-    "icon": ["icons/32x32.png", "icons/128x128.png", "icons/128x128@2x.png", "icons/icon.png"]
+    "category": "Utility",
+    "publisher": "Muhammed Barghou",
+    "homepage": "https://github.com/muhammedbarghou/DLM",
+    "license": "MIT",
+    "licenseFile": "../../LICENSE",
+    "shortDescription": "Download manager",
+    "longDescription": "Downloads files with several connections at once, resumes them after a restart, and keeps a queue. With a window, the dlm command and a browser extension.",
+    "icon": ["icons/32x32.png", "icons/128x128.png", "icons/128x128@2x.png", "icons/icon.png"],
+    "linux": {
+      "deb": {
+        "section": "net",
+        "desktopTemplate": "dlm.desktop",
+        "depends": ["xdg-utils"],
+        "files": {
+          "/usr/bin/dlm": "../../target/deb/dlm",
+          "/usr/share/doc/dlm/copyright": "../../LICENSE",
+          "/usr/share/doc/dlm/Inter-LICENSE.txt": "ui/fonts/LICENSE.txt"
+        }
+      }
+    }
   }
 }

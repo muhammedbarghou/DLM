@@ -1,0 +1,12 @@
+[Desktop Entry]
+Type=Application
+Name={{name}}
+GenericName=Download Manager
+Comment=Download files, pause and resume them
+Exec={{exec}}
+Icon={{icon}}
+Categories=Network;FileTransfer;
+Keywords=download;downloader;queue;http;
+StartupWMClass=dlm-gui
+StartupNotify=true
+Terminal=false

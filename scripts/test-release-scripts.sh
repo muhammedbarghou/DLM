@@ -90,10 +90,12 @@ import yaml
 w = yaml.safe_load(open(".github/workflows/release.yml"))
 jobs = w["jobs"]
 assert w["permissions"] == {"contents": "read"}, w.get("permissions")
-# Publishing can't be undone: only publish once the binary built too.
-assert set(jobs["publish"]["needs"]) == {"check", "build"}, jobs["publish"].get("needs")
+# Publishing can't be undone: only publish once everything else built.
+assert set(jobs["publish"]["needs"]) == {"check", "build", "deb"}, jobs["publish"].get("needs")
 assert jobs["build"]["needs"] == ["check"], jobs["build"].get("needs")
-assert set(jobs["release"]["needs"]) == {"publish", "build"}, jobs["release"].get("needs")
+# The package contains the static dlm from "build".
+assert jobs["deb"]["needs"] == ["build"], jobs["deb"].get("needs")
+assert set(jobs["release"]["needs"]) == {"publish", "build", "deb"}, jobs["release"].get("needs")
 for name, job in jobs.items():
     perms = job.get("permissions", {})
     assert ("id-token" in perms) == (name == "publish"), f"id-token in {name}"

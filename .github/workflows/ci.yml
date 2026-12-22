@@ -23,6 +23,27 @@ jobs:
       - name: Test
         run: cargo test
 
+  # The job above has no WebKitGTK, which proves that dlm doesn't need it.
+  window:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Libraries for the window
+        run: sudo apt-get update && sudo apt-get install -y libwebkit2gtk-4.1-dev
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          components: clippy
+      - uses: Swatinem/rust-cache@v2
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+      - name: Lint
+        run: cargo clippy -p dlm-gui --all-targets -- -D warnings
+      - name: Test
+        run: cargo test -p dlm-gui
+      - name: Test the page in Chrome
+        run: node --test --test-concurrency=2 --test-timeout=60000 'crates/dlm-gui/tests/page/*.test.mjs'
+
   audit:
     runs-on: ubuntu-latest
     steps:
