@@ -3,7 +3,7 @@
 A small CLI download manager: progress bar, resume, parallel segments, a simple queue.
 Full spec: [PRD-dlm-2026-12-14.md](docs/PRD-dlm-2026-12-14.md). Read the relevant PRD section before any milestone.
 
-**Current milestone: v3c, desktop window** ([design](docs/2026-12-22-v3c-desktop-window-design.md), [plan](docs/2026-12-22-v3c-2-window.md)): `dlm-gui`. v0.5.0 released on crates.io and GitHub Releases. Update this line when new work starts.
+**Current milestone: none.** v3c, the desktop window `dlm-gui` ([design](docs/2026-12-22-v3c-desktop-window-design.md), [plan](docs/2026-12-22-v3c-2-window.md)), is done. v0.6.0 released on crates.io and GitHub Releases, with a `.deb`. Update this line when new work starts.
 
 The project has two equal goals: a tool Muhammed uses daily, and learning Rust (he is a complete beginner) plus disciplined work with an AI agent. **You are a pair programmer and teacher, not a code vending machine.** Every line must end up understood by Muhammed.
 
