@@ -45,6 +45,10 @@ fn temp_dir(name: &str) -> PathBuf {
 }
 
 async fn run(item: &mut DownloadItem) -> Outcome {
+    try_run(item).await.unwrap()
+}
+
+async fn try_run(item: &mut DownloadItem) -> dlm_core::error::Result<Outcome> {
     let config = Config {
         segments: 4,
         min_segment_size: 1024,
@@ -63,7 +67,41 @@ async fn run(item: &mut DownloadItem) -> Outcome {
         &mut |_| Ok(()),
     )
     .await
-    .unwrap()
+}
+
+/// An item with one header and one cookie, both secret.
+fn item_with_secrets(server: &MockServer, name: &str) -> DownloadItem {
+    let url = format!("{}/f.bin", server.uri());
+    let mut item = DownloadItem::new(1, url, None, temp_dir(name));
+    item.headers = vec![("X-Token".into(), "abc".into())];
+    item.cookies = vec!["sid=secret".into()];
+    item
+}
+
+#[tokio::test]
+async fn secrets_are_deleted_on_completion() {
+    let server = MockServer::start().await;
+    // Without both secrets the server answers 404, so completing proves they were sent.
+    Mock::given(header("x-token", "abc"))
+        .and(header("cookie", "sid=secret"))
+        .respond_with(Ranges)
+        .mount(&server)
+        .await;
+    let mut item = item_with_secrets(&server, "forget");
+
+    run(&mut item).await;
+    assert!(item.headers.is_empty(), "{:?}", item.headers);
+    assert!(item.cookies.is_empty(), "{:?}", item.cookies);
+}
+
+#[tokio::test]
+async fn secrets_are_kept_on_failure() {
+    let server = MockServer::start().await; // answers 404 to everything
+    let mut item = item_with_secrets(&server, "keep");
+
+    assert!(try_run(&mut item).await.is_err());
+    assert_eq!(item.headers.len(), 1);
+    assert_eq!(item.cookies, ["sid=secret"]);
 }
 
 #[tokio::test]

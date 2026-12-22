@@ -34,7 +34,7 @@ impl Default for Config {
             timeout_secs: 30,
             user_agent: format!("dlm/{}", env!("CARGO_PKG_VERSION")),
             speed_limit: None,
-            parallel_downloads: 1,
+            parallel_downloads: 3,
         }
     }
 }
@@ -130,6 +130,11 @@ mod tests {
     fn config_missing_file_gives_defaults() {
         let path = std::env::temp_dir().join("dlm-config-does-not-exist/config.toml");
         assert_eq!(Config::load_from(&path).unwrap(), Config::default());
+    }
+
+    #[test]
+    fn default_parallel_is_three() {
+        assert_eq!(Config::default().parallel_downloads, 3);
     }
 
     #[test]

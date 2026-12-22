@@ -80,3 +80,25 @@ async fn probe_404_is_status_error() {
         .unwrap_err();
     assert!(matches!(err, Error::Status(404)), "{err:?}");
 }
+
+#[tokio::test]
+async fn probe_reports_content_type() {
+    let server = MockServer::start().await;
+    Mock::given(path("/page"))
+        .respond_with(
+            ResponseTemplate::new(200).insert_header("content-type", "Text/HTML; charset=utf-8"),
+        )
+        .mount(&server)
+        .await;
+    Mock::given(path("/bare"))
+        .respond_with(ResponseTemplate::new(200))
+        .mount(&server)
+        .await;
+
+    for (p, expected) in [("/page", Some("text/html")), ("/bare", None)] {
+        let info = probe(&client(), &url(&server, p), &HeaderMap::new())
+            .await
+            .unwrap();
+        assert_eq!(info.content_type.as_deref(), expected, "{p}");
+    }
+}

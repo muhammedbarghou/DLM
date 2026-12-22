@@ -58,7 +58,7 @@ Options, shared with `dlm add`:
 | `--cookie "name=value"` | Cookie to send. Repeat for more. |
 | `--sha256 HEX` | Expected SHA-256 of the file. If the finished file doesn't match, it is deleted and the download fails; `dlm start` then downloads it again from the start. |
 
-Headers and cookies are saved with the queue item in `state.json`, which only your user can read. A cookie is not sent on if the server redirects to a different host; other `--header` values are.
+Headers and cookies are saved with the queue item in `state.json`, which only your user can read, and deleted from it when the download completes. A cookie is not sent on if the server redirects to a different host; other `--header` values are.
 
 `dlm get` also takes `--limit RATE` to cap its speed, like `500K`, `2M` or `1G` (1K = 1024 bytes per second).
 
@@ -84,7 +84,7 @@ Paused. Progress saved. Run `dlm start` to resume.
 |---|---|
 | `dlm add <url> [options]` | Add a URL to the queue. |
 | `dlm list` | Show every download with its status, progress and size. |
-| `dlm start [--limit RATE] [--parallel N]` | Download the queue, `N` items at once (1–8, default 1). It picks up interrupted and failed items where they stopped, and items you `dlm add` while it runs. `--limit` caps the total speed of all items together, like `2M`. |
+| `dlm start [--limit RATE] [--parallel N]` | Download the queue, `N` items at once (1–8, default 3). It picks up interrupted and failed items where they stopped, and items you `dlm add` while it runs. `--limit` caps the total speed of all items together, like `2M`. |
 | `dlm pause [id]` | Stop a download until you resume it, or all of them without an ID. It stays paused even if you restart dlm. |
 | `dlm resume [id]` | Let a paused download continue where it stopped, or try a failed one again. Without an ID, all of them. |
 | `dlm daemon [--limit RATE] [--parallel N]` | Keep downloading the queue in the background. See [below](#keep-downloading-in-the-background). |
@@ -169,7 +169,7 @@ retries = 3                    # retries per part before giving up
 timeout_secs = 30              # give up on a stalled connection after this
 # user_agent = "dlm/<version>" # name sent to servers; default follows the installed version
 speed_limit = "2M"             # total speed for all downloads (K, M, G; 1K = 1024); unset = no limit
-parallel_downloads = 1         # queue items downloading at once, 1-8
+parallel_downloads = 3         # queue items downloading at once, 1-8
 ```
 
 Command-line options override the config file. An unknown key or a value out of range is an error that names the key.

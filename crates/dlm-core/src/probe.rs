@@ -3,7 +3,8 @@
 use std::time::Duration;
 
 use reqwest::header::{
-    ACCEPT_RANGES, CONTENT_DISPOSITION, CONTENT_LENGTH, ETAG, HeaderMap, LAST_MODIFIED,
+    ACCEPT_RANGES, CONTENT_DISPOSITION, CONTENT_LENGTH, CONTENT_TYPE, ETAG, HeaderMap,
+    LAST_MODIFIED,
 };
 use reqwest::{Client, Response};
 use url::Url;
@@ -20,6 +21,8 @@ pub struct RemoteInfo {
     pub last_modified: Option<String>,
     /// From `Content-Disposition`, already sanitized.
     pub file_name: Option<String>,
+    /// Like `text/html`: lower case, without parameters such as `charset`.
+    pub content_type: Option<String>,
 }
 
 /// HTTP client with dlm's user agent and timeouts. reqwest follows at most
@@ -74,6 +77,9 @@ fn remote_info(headers: &HeaderMap) -> RemoteInfo {
         etag: text(ETAG),
         last_modified: text(LAST_MODIFIED),
         file_name: text(CONTENT_DISPOSITION).and_then(|v| file_name_from_content_disposition(&v)),
+        content_type: text(CONTENT_TYPE)
+            .and_then(|v| Some(v.split(';').next()?.trim().to_ascii_lowercase()))
+            .filter(|v| !v.is_empty()),
     }
 }
 

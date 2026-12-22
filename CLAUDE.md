@@ -3,7 +3,7 @@
 A small CLI download manager: progress bar, resume, parallel segments, a simple queue.
 Full spec: [PRD-dlm-2026-12-14.md](docs/PRD-dlm-2026-12-14.md). Read the relevant PRD section before any milestone.
 
-**Current milestone: v3a, background engine** ([design](docs/2026-12-19-v3a-background-engine-design.md), [plan](docs/2026-12-19-v3a-background-engine.md)): `dlm daemon`, pause and resume per item. v0.3.1 released on crates.io and GitHub Releases. Update this line when new work starts.
+**Current milestone: v3b, Brave extension** ([design](docs/2026-12-19-v3b-browser-extension-design.md), [plan](docs/2026-12-22-v3b-browser-extension.md)): clicks in Brave download with dlm. v0.4.0 released on crates.io and GitHub Releases. Update this line when new work starts.
 
 The project has two equal goals: a tool Muhammed uses daily, and learning Rust (he is a complete beginner) plus disciplined work with an AI agent. **You are a pair programmer and teacher, not a code vending machine.** Every line must end up understood by Muhammed.
 
@@ -38,6 +38,7 @@ The project has two equal goals: a tool Muhammed uses daily, and learning Rust (
 | Release T1 | The two crate descriptions (defaults chosen) |
 | v3a T1 | `hold` and `release` (Claude writes it, by choice) |
 | v3a T4 | `changes` (Claude writes it, by choice) |
+| v3b T3 | `same_file` and its test (ask first) |
 | Release T2 | `scripts/check-release-tag.sh` (Claude writes it, by choice) |
 
 ## Code rules

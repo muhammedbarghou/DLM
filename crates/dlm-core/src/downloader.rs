@@ -370,6 +370,9 @@ async fn run(
         .and_then(|n| n.to_str())
         .map(str::to_string);
     item.status = DownloadStatus::Completed;
+    // Often secrets, and only needed to continue a download.
+    item.headers.clear();
+    item.cookies.clear();
     let _ = events.send(ProgressEvent::Progress { downloaded: total });
     Ok(Outcome::Completed(target))
 }
@@ -689,6 +692,7 @@ mod tests {
             etag: Some("\"a\"".into()),
             last_modified: Some("mon".into()),
             file_name: None,
+            content_type: None,
         }
     }
 
