@@ -1124,6 +1124,9 @@ name = "dlm-gui"
 version = "0.6.0"
 dependencies = [
  "anyhow",
+ "dlm-core",
+ "serde",
+ "serde_json",
  "tauri",
  "tauri-build",
  "tauri-plugin-single-instance",

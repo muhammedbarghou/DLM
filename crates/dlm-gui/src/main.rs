@@ -1,6 +1,9 @@
 //! dlm's desktop window. The page in `ui/` is what you see; this is the part
 //! behind it. It never downloads anything itself: the daemon does.
 
+mod commands;
+mod view;
+
 use tauri::{AppHandle, Manager};
 
 fn main() -> anyhow::Result<()> {
@@ -9,6 +12,7 @@ fn main() -> anyhow::Result<()> {
         .plugin(tauri_plugin_single_instance::init(|app, _args, _dir| {
             show_window(app);
         }))
+        .invoke_handler(tauri::generate_handler![commands::queue])
         .run(tauri::generate_context!())?;
     Ok(())
 }

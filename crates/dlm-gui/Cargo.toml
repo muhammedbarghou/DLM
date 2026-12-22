@@ -10,8 +10,13 @@ publish = false
 
 [dependencies]
 anyhow = "1.0.105"
+dlm-core = { path = "../dlm-core" }
+serde = { version = "1.0.230", features = ["derive"] }
 tauri = "2"
 tauri-plugin-single-instance = "2"
+
+[dev-dependencies]
+serde_json = "1.0.157"
 
 [build-dependencies]
 tauri-build = "2"
