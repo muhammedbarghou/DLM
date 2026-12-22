@@ -1,5 +1,6 @@
 # Release: push a tag vX.Y.Z (matching the version in Cargo.toml) to publish
-# both crates to crates.io and create a GitHub Release with a Linux binary.
+# both crates to crates.io and create a GitHub Release with a Linux binary and
+# a .deb with the window.
 # Pull requests that change the release setup run it as a dry run.
 name: Release
 
@@ -12,6 +13,7 @@ on:
       - "scripts/**"
       - "Cargo.toml"
       - "crates/*/Cargo.toml"
+      - "crates/dlm-gui/tauri.conf.json"
 
 permissions:
   contents: read
@@ -26,8 +28,8 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
-      - name: Tools for the script tests
-        run: sudo apt-get install -y python3-yaml
+      - name: Tools for the script tests, libraries for the window
+        run: sudo apt-get update && sudo apt-get install -y python3-yaml libwebkit2gtk-4.1-dev
       - uses: dtolnay/rust-toolchain@stable
         with:
           components: rustfmt, clippy
@@ -43,11 +45,16 @@ jobs:
         run: cargo clippy --workspace --all-targets -- -D warnings
       - name: Test
         run: cargo test --workspace
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+      - name: Test the page in Chrome
+        run: node --test --test-concurrency=2 --test-timeout=60000 'crates/dlm-gui/tests/page/*.test.mjs'
 
   publish:
-    # After build too: a publish can't be undone, so a broken binary build
-    # must stop the release before anything reaches crates.io.
-    needs: [check, build]
+    # After the builds too: a publish can't be undone, so a broken build must
+    # stop the release before anything reaches crates.io.
+    needs: [check, build, deb]
     runs-on: ubuntu-latest
     permissions:
       contents: read
@@ -66,7 +73,7 @@ jobs:
           CARGO_REGISTRY_TOKEN: ${{ steps.auth.outputs.token }}
       - name: Dry run (pull requests)
         if: "!startsWith(github.ref, 'refs/tags/v')"
-        run: cargo publish --workspace --dry-run --locked
+        run: cargo publish -p dlm-core -p dlm-cli --dry-run --locked
 
   build:
     needs: [check]
@@ -101,8 +108,41 @@ jobs:
           name: dlm-linux
           path: dist/
 
+  deb:
+    needs: [build]
+    # The oldest Ubuntu it should run on.
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+      - name: Libraries for the window
+        run: sudo apt-get update && sudo apt-get install -y libwebkit2gtk-4.1-dev
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+      - name: Install the Tauri command-line tool
+        run: cargo install tauri-cli --version 2.13.1 --locked
+      - uses: actions/download-artifact@v4
+        with:
+          name: dlm-linux
+          path: dist
+      - name: Build the package with the static dlm
+        run: |
+          tar xzf "dist/$ASSET" -C dist dlm
+          package="$(scripts/build-deb.sh dist/dlm)"
+          mkdir -p deb
+          cp "$package" deb/
+          (cd deb && for f in *.deb; do sha256sum "$f" > "$f.sha256"; done)
+      - name: Install it and check that both programs start
+        run: |
+          sudo apt-get install -y ./deb/*.deb
+          dlm --version
+          if ldd /usr/bin/dlm-gui | grep "not found"; then exit 1; fi
+      - uses: actions/upload-artifact@v4
+        with:
+          name: dlm-deb
+          path: deb/
+
   release:
-    needs: [publish, build]
+    needs: [publish, build, deb]
     if: startsWith(github.ref, 'refs/tags/v')
     runs-on: ubuntu-latest
     permissions:
@@ -110,7 +150,8 @@ jobs:
     steps:
       - uses: actions/download-artifact@v4
         with:
-          name: dlm-linux
+          pattern: dlm-*
+          merge-multiple: true
           path: dist
       - name: Create the GitHub Release
         run: |

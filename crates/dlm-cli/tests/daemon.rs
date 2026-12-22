@@ -5,6 +5,7 @@ mod common;
 use std::time::Duration;
 
 use common::{Home, SLOW, data, file_server, wait_until};
+use dlm_core::lock::{DaemonInfo, daemon_info};
 use dlm_core::state::DownloadStatus;
 use wiremock::matchers::path;
 use wiremock::{Mock, MockServer, ResponseTemplate};
@@ -199,4 +200,44 @@ async fn start_with_only_paused_items() {
     let output = home.dlm(&["start"]);
     assert_eq!(output.status.code(), Some(0));
     assert!(text(&output.stdout).contains("dlm resume"), "{output:?}");
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn daemon_follows_the_config_file() {
+    let (server, home) = (file_server().await, Home::new("live"));
+    let config = home.0.join("config/dlm/config.toml");
+    std::fs::create_dir_all(config.parent().unwrap()).unwrap();
+    std::fs::write(&config, "speed_limit = \"50K\"\n").unwrap();
+    let daemon = home.daemon(&[]).await;
+    home.add(&format!("{}/f.bin", server.uri()));
+    home.wait_until_partly_done().await;
+
+    std::fs::write(&config, "").unwrap();
+    let start = std::time::Instant::now();
+    home.wait_for(DownloadStatus::Completed).await;
+    // At the old limit, it would take about 6 s more.
+    assert!(start.elapsed() < Duration::from_secs(4));
+    home.assert_file_complete();
+    let output = daemon.output();
+    assert!(output.contains("settings changed"), "{output}");
+    assert!(!output.contains("50K"), "{output}");
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn daemon_says_what_it_runs_with() {
+    let home = Home::new("info");
+    let mut daemon = home.daemon(&["--limit", "2M"]).await;
+    let info = daemon_info(&home.state_file()).unwrap();
+    let expected = DaemonInfo {
+        version: env!("CARGO_PKG_VERSION").into(),
+        limit: Some(2 * 1024 * 1024),
+        parallel: None,
+        pid: Some(daemon.id()),
+    };
+    assert_eq!(info, Some(expected));
+
+    daemon.signal("-TERM");
+    daemon.wait().await;
+    let file = home.state_file().with_file_name("daemon.json");
+    assert!(!file.exists());
 }

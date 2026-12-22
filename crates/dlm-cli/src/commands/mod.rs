@@ -14,10 +14,11 @@ use std::fs::File;
 use std::path::{Path, PathBuf};
 
 use anyhow::{Context, Result, bail, ensure};
+use dlm_core::control::queue_lock_path;
 use dlm_core::lock::{LockKind, lock_holder, take_lock};
 use dlm_core::probe::sanitize_file_name;
 use dlm_core::request::{parse_cookie, parse_header};
-use dlm_core::state::{AppState, DownloadStatus, state_path, try_lock};
+use dlm_core::state::{AppState, DownloadStatus, state_path};
 use tokio::sync::watch;
 
 /// Where the state file lives.
@@ -32,15 +33,10 @@ pub fn load_state() -> Result<(PathBuf, AppState)> {
     Ok((path, state))
 }
 
-/// Held by `dlm start`, `dlm tui` or `dlm daemon` for its whole run, so only one downloads at a time.
-pub fn start_lock_path(state_file: &Path) -> PathBuf {
-    state_file.with_file_name("dlm.lock")
-}
-
 /// Takes the queue lock for this process, or says which dlm has it. Keep the
 /// returned file open for as long as the queue runs.
 pub async fn take_queue_lock(state_file: &Path, kind: LockKind) -> Result<File> {
-    let path = start_lock_path(state_file);
+    let path = queue_lock_path(state_file);
     if let Some(lock) = take_lock(&path, kind).await? {
         return Ok(lock);
     }
@@ -55,28 +51,15 @@ pub async fn take_queue_lock(state_file: &Path, kind: LockKind) -> Result<File> 
 pub fn reject_overrides(limit: Option<u64>, parallel: Option<u8>) -> Result<()> {
     ensure!(
         limit.is_none() && parallel.is_none(),
-        "the daemon is running: set speed_limit or parallel_downloads in the config file and restart it"
+        "the daemon is running: set speed_limit or parallel_downloads in the config file instead"
     );
     Ok(())
-}
-
-/// Whether a `dlm start`, `dlm tui` or `dlm daemon` is downloading the queue right now.
-pub fn queue_is_running(state_file: &Path) -> dlm_core::error::Result<bool> {
-    Ok(try_lock(&start_lock_path(state_file))?.is_none())
 }
 
 /// `1 download`, `2 downloads`.
 pub fn downloads(count: usize) -> String {
     let plural = if count == 1 { "" } else { "s" };
     format!("{count} download{plural}")
-}
-
-/// The name to show for item `id`; empty if it doesn't exist.
-pub fn name_of(state: &AppState, id: u32) -> String {
-    state
-        .index_of(id)
-        .map(|index| state.items[index].display_name())
-        .unwrap_or_default()
 }
 
 /// Says how many unfinished items the user has paused; `None` if none.

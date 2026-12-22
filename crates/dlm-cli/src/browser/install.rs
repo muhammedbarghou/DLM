@@ -6,7 +6,8 @@ use std::process::ExitCode;
 
 use anyhow::{Context, Result, ensure};
 use dlm_core::config::config_path;
-use serde_json::json;
+use serde::Serialize;
+use serde_json::{Value, json};
 
 use super::EXTENSION_ID;
 use crate::commands::state_file;
@@ -60,6 +61,69 @@ pub fn run_remove() -> Result<ExitCode> {
     Ok(ExitCode::SUCCESS)
 }
 
+/// Which browsers are set up.
+#[derive(Debug, Serialize)]
+struct Status {
+    /// The folder to load the extension from.
+    extension: PathBuf,
+    browsers: Vec<BrowserStatus>,
+}
+
+#[derive(Debug, Serialize)]
+struct BrowserStatus {
+    name: String,
+    /// The `dlm` it starts; `None` if it isn't set up.
+    dlm: Option<String>,
+}
+
+pub fn run_status(json: bool) -> Result<ExitCode> {
+    let (config_dir, data_dir) = folders()?;
+    let status = status(&config_dir, &data_dir);
+    if json {
+        println!("{}", serde_json::to_string(&status)?);
+    } else {
+        print!("{}", format_status(&status));
+    }
+    Ok(ExitCode::SUCCESS)
+}
+
+fn format_status(status: &Status) -> String {
+    if status.browsers.is_empty() {
+        return "No Brave, Chrome or Chromium found\n".into();
+    }
+    let line = |b: &BrowserStatus| match &b.dlm {
+        Some(dlm) => format!("{}  set up ({dlm})\n", b.name),
+        None => format!("{}  not set up\n", b.name),
+    };
+    status.browsers.iter().map(line).collect()
+}
+
+fn status(config_dir: &Path, data_dir: &Path) -> Status {
+    Status {
+        extension: extension_dir(data_dir),
+        browsers: browsers(config_dir)
+            .iter()
+            .map(|folder| BrowserStatus {
+                name: name(folder),
+                dlm: connected_dlm(folder),
+            })
+            .collect(),
+    }
+}
+
+/// The program named in a browser's connection file, if there is one.
+fn connected_dlm(browser: &Path) -> Option<String> {
+    let path = browser.join(HOSTS_DIR).join(connection_file_name());
+    let connection: Value = serde_json::from_slice(&std::fs::read(path).ok()?).ok()?;
+    Some(connection["path"].as_str()?.to_string())
+}
+
+/// A browser's name: that of its settings folder.
+fn name(browser: &Path) -> String {
+    let name = browser.file_name().unwrap_or_default();
+    name.to_string_lossy().into_owned()
+}
+
 /// The folder with every program's settings, usually `~/.config`, and dlm's
 /// own data folder, usually `~/.local/share/dlm`.
 fn folders() -> Result<(PathBuf, PathBuf)> {
@@ -100,8 +164,7 @@ fn install(config_dir: &Path, data_dir: &Path, exe: &Path) -> Result<Vec<String>
             &[(&connection_file_name(), &connection)],
         )?;
     }
-    let names = browsers.iter().filter_map(|b| b.file_name());
-    Ok(names.map(|n| n.to_string_lossy().into_owned()).collect())
+    Ok(browsers.iter().map(|b| name(b)).collect())
 }
 
 /// Deletes exactly what `install` writes. Missing files are fine.
@@ -174,7 +237,6 @@ fn delete(path: &Path) -> Result<()> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use serde_json::Value;
     use std::fs;
 
     /// A `~/.config` and a `~/.local/share/dlm`, with `browsers` installed.
@@ -268,6 +330,37 @@ mod tests {
         remove(&config, &data).unwrap();
         assert!(!data.join("extension").exists(), "empty now");
         remove(&config, &data).unwrap();
+    }
+
+    #[test]
+    fn status_lists_each_browser() {
+        let (config, data) = home("status", &["chromium", "BraveSoftware/Brave-Browser"]);
+        install(&config, &data, Path::new("/opt/dlm")).unwrap();
+        // Installed afterwards, and one whose file is damaged.
+        fs::create_dir_all(config.join("google-chrome")).unwrap();
+        fs::write(connection_file(&config, "chromium"), "{ not").unwrap();
+
+        let status = status(&config, &data);
+        let folder = data.join("extension");
+        assert_eq!(
+            serde_json::to_value(&status).unwrap(),
+            json!({"extension": folder, "browsers": [
+                {"name": "Brave-Browser", "dlm": "/opt/dlm"},
+                {"name": "chromium", "dlm": null},
+                {"name": "google-chrome", "dlm": null},
+            ]})
+        );
+        assert_eq!(
+            format_status(&status),
+            "Brave-Browser  set up (/opt/dlm)\nchromium  not set up\ngoogle-chrome  not set up\n"
+        );
+    }
+
+    #[test]
+    fn status_without_a_browser() {
+        let (config, data) = home("status-none", &[]);
+        let text = format_status(&status(&config, &data));
+        assert_eq!(text, "No Brave, Chrome or Chromium found\n");
     }
 
     #[test]

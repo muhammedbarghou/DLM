@@ -11,14 +11,14 @@ use std::time::{Duration, Instant};
 
 use anyhow::Result;
 use dlm_core::config::Config;
-use dlm_core::error::Error;
+use dlm_core::control;
 use dlm_core::follow::changes;
 use dlm_core::limit::RateLimiter;
 use dlm_core::lock::{LockKind, lock_holder, take_lock};
 use dlm_core::probe::{build_client, validate_url};
 use dlm_core::progress::{ProgressEvent, QueueEvent};
 use dlm_core::runner::{QueueSummary, RunOptions, run_queue};
-use dlm_core::state::{AppState, DownloadStatus, ItemOptions, try_lock};
+use dlm_core::state::{AppState, ItemOptions};
 use ratatui::DefaultTerminal;
 use ratatui::crossterm::event::{self, Event, KeyEvent, KeyEventKind};
 use tokio::sync::{mpsc, watch};
@@ -41,7 +41,7 @@ const DAEMON_CHECK: Duration = Duration::from_secs(1);
 pub async fn run(limit: Option<u64>, parallel: Option<u8>) -> Result<ExitCode> {
     let config = Config::load()?;
     let state_path = crate::commands::state_file()?;
-    let lock_path = crate::commands::start_lock_path(&state_path);
+    let lock_path = control::queue_lock_path(&state_path);
     if lock_holder(&lock_path)? == Some(LockKind::Daemon) {
         crate::commands::reject_overrides(limit, parallel)?;
     }
@@ -175,6 +175,7 @@ impl Session {
             parallel: self.parallel,
             limiter: RateLimiter::new(self.app.limit),
             keep_running: None,
+            live: None,
         };
         let handle = tokio::spawn(run_queue(
             build_client(&self.config)?,
@@ -213,22 +214,12 @@ impl Session {
     /// Takes item `id` out of the queue; its files stay on disk. Refused
     /// while it downloads, here or in a `dlm start` elsewhere.
     fn remove(&mut self, id: u32) {
-        let lock_path = &self.lock_path;
-        let removed = AppState::modify(&self.state_path, |state| {
-            let index = state.index_of(id).ok_or(Error::NotFound(id))?;
-            // A `Downloading` item with nobody holding the lock was left by a crash.
-            if state.items[index].status == DownloadStatus::Downloading
-                && try_lock(lock_path)?.is_none()
-            {
-                return Err(Error::Busy(format!("#{id} is downloading; pause first")));
-            }
-            state.remove(id)
-        });
+        let removed = control::remove(&self.state_path, id, |_| false);
         self.report(removed.map(|item| format!("Removed #{id}  {}", item.display_name())));
     }
 
     fn clear(&mut self) {
-        let cleared = AppState::modify(&self.state_path, |state| Ok(state.clear_completed()));
+        let cleared = control::clear(&self.state_path);
         self.report(cleared.map(|n| format!("Removed {n} completed")));
     }
 
@@ -357,7 +348,7 @@ fn read_keys() -> mpsc::Receiver<KeyEvent> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use dlm_core::state::{AppState, DownloadStatus, ItemOptions, try_lock};
+    use dlm_core::state::{DownloadStatus, try_lock};
     use std::path::{Path, PathBuf};
     use wiremock::matchers::any;
     use wiremock::{Mock, MockServer, ResponseTemplate};
@@ -523,7 +514,7 @@ mod tests {
         session.perform(Action::Remove(2)).await.unwrap();
         let status = session.app.status_line.clone().unwrap_or_default();
         assert!(
-            status.contains("#2 is downloading; pause first"),
+            status.contains("#2 is downloading now; run `dlm pause 2` first"),
             "{status}"
         );
         assert_eq!(AppState::load(&state).unwrap().items.len(), 2);

@@ -3,7 +3,7 @@
 A small CLI download manager: progress bar, resume, parallel segments, a simple queue.
 Full spec: [PRD-dlm-2026-12-14.md](docs/PRD-dlm-2026-12-14.md). Read the relevant PRD section before any milestone.
 
-**Current milestone: v3b, Brave extension** ([design](docs/2026-12-19-v3b-browser-extension-design.md), [plan](docs/2026-12-22-v3b-browser-extension.md)): clicks in Brave download with dlm. v0.4.0 released on crates.io and GitHub Releases. Update this line when new work starts.
+**Current milestone: v3c, desktop window** ([design](docs/2026-12-22-v3c-desktop-window-design.md), [plan](docs/2026-12-22-v3c-2-window.md)): `dlm-gui`. v0.5.0 released on crates.io and GitHub Releases. Update this line when new work starts.
 
 The project has two equal goals: a tool Muhammed uses daily, and learning Rust (he is a complete beginner) plus disciplined work with an AI agent. **You are a pair programmer and teacher, not a code vending machine.** Every line must end up understood by Muhammed.
 
@@ -39,11 +39,13 @@ The project has two equal goals: a tool Muhammed uses daily, and learning Rust (
 | v3a T1 | `hold` and `release` (Claude writes it, by choice) |
 | v3a T4 | `changes` (Claude writes it, by choice) |
 | v3b T3 | `same_file` (now `Expected::matches`) and its test (Claude writes it, by choice) |
+| v3c-1 T2 | `remember_finished` and its tests (Claude writes it, by choice) |
+| v3c-2 T2 | `category` and its test (Claude writes it, by choice) |
 | Release T2 | `scripts/check-release-tag.sh` (Claude writes it, by choice) |
 
 ## Code rules
 
-- Cargo workspace: `crates/dlm-core` (library: all download logic) and `crates/dlm-cli` (binary `dlm`, thin front end). Layout as in PRD section 4.
+- Cargo workspace: `crates/dlm-core` (library: all download logic), `crates/dlm-cli` (binary `dlm`, thin front end) and `crates/dlm-gui` (the window: Tauri, page in `ui/`). The window is not a default member, so check it with `--workspace`. Layout as in PRD section 4.
 - **The core never prints.** It reports progress by sending `ProgressEvent`s through a channel; the CLI draws the bars.
 - No `unwrap()` or `expect()` in `dlm-core` (allowed in tests). Core errors use `thiserror`; the CLI uses `anyhow`.
 - **No new crates without asking.** Approved crates are listed in PRD section 5.

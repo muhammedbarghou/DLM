@@ -5,6 +5,7 @@ use std::process::ExitCode;
 use std::time::Duration;
 
 use anyhow::Result;
+use dlm_core::control::queue_lock_path;
 use dlm_core::follow::changes;
 use dlm_core::lock::{LockKind, lock_holder};
 use dlm_core::state::{AppState, DownloadItem, DownloadStatus};
@@ -26,7 +27,7 @@ enum End {
 pub async fn run(args: StartArgs) -> Result<ExitCode> {
     super::reject_overrides(args.limit, args.parallel)?;
     let path = super::state_file()?;
-    let lock_path = super::start_lock_path(&path);
+    let lock_path = queue_lock_path(&path);
     // As without the daemon, `dlm start` gives failed items another try.
     let mut old = AppState::modify(&path, |state| {
         let failed: Vec<u32> = state

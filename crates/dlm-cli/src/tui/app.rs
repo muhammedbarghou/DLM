@@ -156,6 +156,7 @@ impl App {
                     ProgressEvent::Notice(_) => {}
                 }
             }
+            QueueEvent::Settings { .. } => {} // only the daemon follows the config
             QueueEvent::Finished { id, result } => {
                 self.speeds.remove(&id);
                 let Some(row) = self.rows.iter_mut().find(|r| r.id == id) else {

@@ -8,7 +8,7 @@ use dlm_core::config::Config;
 use dlm_core::limit::RateLimiter;
 use dlm_core::probe::build_client;
 use dlm_core::progress::{ItemResult, ProgressEvent, QueueEvent};
-use dlm_core::runner::{QueueSummary, RunOptions, run_queue};
+use dlm_core::runner::{LiveConfig, QueueSummary, RunOptions, run_queue};
 use dlm_core::state::{AppState, DownloadStatus, ItemOptions};
 use tokio::sync::{mpsc, watch};
 use wiremock::matchers::path;
@@ -62,6 +62,7 @@ async fn run(
         parallel,
         limiter,
         keep_running: None,
+        live: None,
     };
     run_with(state, options, cancel).await
 }
@@ -556,6 +557,7 @@ async fn run_daemon(state: &Path, user: impl Future<Output = ()>) -> Vec<QueueEv
         parallel: 1,
         limiter: RateLimiter::unlimited(),
         keep_running: Some(Duration::from_millis(100)),
+        live: None,
     };
     let user = async {
         user.await;
@@ -713,6 +715,7 @@ async fn keep_running_gives_up_on_a_broken_state_file() {
         parallel: 1,
         limiter: RateLimiter::unlimited(),
         keep_running: Some(Duration::from_secs(60)),
+        live: None,
     };
     let (events, _rx) = mpsc::unbounded_channel();
     let (_cancel_tx, cancel) = watch::channel(false);
@@ -747,4 +750,231 @@ async fn failure_fixed_by_resume_is_not_counted() {
     };
     let ((summary, _), ()) = tokio::join!(run_simple(&state, 2), user);
     assert_eq!((summary.completed, summary.failed), (2, 0));
+}
+
+// Settings that change while the queue runs, as in the daemon.
+
+/// A queue whose run follows `config.toml`, next to its state file.
+struct Live {
+    server: MockServer,
+    dir: PathBuf,
+    state: PathBuf,
+}
+
+impl Live {
+    async fn new(name: &str, config: &str) -> Live {
+        let (dir, state) = temp_dir(name);
+        let live = Live {
+            server: MockServer::start().await,
+            dir,
+            state,
+        };
+        live.configure(config);
+        live
+    }
+
+    fn configure(&self, config: &str) {
+        std::fs::write(self.dir.join("config.toml"), config).unwrap();
+    }
+
+    /// Adds a small file; its server waits `delay` before each of two answers.
+    async fn add(&self, name: &str, delay: Duration) {
+        self.add_bytes(name, 1000, delay).await;
+    }
+
+    async fn add_bytes(&self, name: &str, len: usize, delay: Duration) {
+        let at = format!("/{name}");
+        serve(&self.server, &at, 200, body(1, len), delay).await;
+        add(
+            &self.state,
+            format!("{}{at}", self.server.uri()),
+            &self.dir,
+            None,
+        );
+    }
+
+    fn is(&self, id: u32, status: DownloadStatus) -> bool {
+        status_of(&self.state, id) == status
+    }
+
+    /// Runs the queue until `user` is done. `fixed`: limit and number of
+    /// downloads were given on the command line.
+    async fn run(&self, fixed: bool, user: impl Future<Output = ()>) -> Vec<QueueEvent> {
+        let path = self.dir.join("config.toml");
+        let config = Config::load_from(&path).unwrap();
+        let (cancel_tx, cancel) = watch::channel(false);
+        let options = RunOptions {
+            parallel: if fixed { 1 } else { config.parallel_downloads },
+            limiter: RateLimiter::new(config.speed_limit_bytes()),
+            keep_running: Some(Duration::from_secs(60)),
+            live: Some(LiveConfig {
+                path,
+                fixed_limit: fixed,
+                fixed_parallel: fixed,
+            }),
+        };
+        let client = build_client(&config).unwrap();
+        let (tx, mut rx) = mpsc::unbounded_channel();
+        let queue = run_queue(client, self.state.clone(), config, options, tx, cancel);
+        let user = async {
+            user.await;
+            cancel_tx.send(true).unwrap();
+        };
+        let (summary, ()) = tokio::join!(queue, user);
+        assert!(summary.unwrap().paused);
+        let mut events = Vec::new();
+        while let Some(event) = rx.recv().await {
+            events.push(event);
+        }
+        events
+    }
+}
+
+/// Waits until `check` is true; fails the test after 8 s.
+async fn until(what: &str, check: impl Fn() -> bool) {
+    let start = Instant::now();
+    while !check() {
+        assert!(start.elapsed() < Duration::from_secs(8), "never: {what}");
+        tokio::time::sleep(Duration::from_millis(20)).await;
+    }
+}
+
+fn settings_events(events: &[QueueEvent]) -> Vec<bool> {
+    events
+        .iter()
+        .filter_map(|e| match e {
+            QueueEvent::Settings { applied } => Some(*applied),
+            _ => None,
+        })
+        .collect()
+}
+
+use DownloadStatus::{Completed, Downloading};
+
+#[tokio::test]
+async fn live_more_slots() {
+    let live = Live::new("live-more", "parallel_downloads = 1").await;
+    live.add("1.bin", Duration::from_millis(1500)).await;
+    live.add("2.bin", Duration::from_millis(1500)).await;
+    let events = live
+        .run(false, async {
+            until("item 1 runs", || live.is(1, Downloading)).await;
+            live.configure("parallel_downloads = 2");
+            until("both run", || {
+                live.is(1, Downloading) && live.is(2, Downloading)
+            })
+            .await;
+        })
+        .await;
+    assert_eq!(settings_events(&events), [true]);
+}
+
+#[tokio::test]
+async fn live_fewer_slots_stop_nothing() {
+    let live = Live::new("live-fewer", "parallel_downloads = 2").await;
+    live.add("1.bin", Duration::from_millis(800)).await;
+    live.add("2.bin", Duration::from_millis(1500)).await;
+    live.add("3.bin", Duration::ZERO).await;
+    live.run(false, async {
+        until("both run", || {
+            live.is(1, Downloading) && live.is(2, Downloading)
+        })
+        .await;
+        live.configure("parallel_downloads = 1");
+        until("item 1 is done", || live.is(1, Completed)).await;
+        until("item 3 is done", || {
+            let done = live.is(3, Completed);
+            assert!(!done || live.is(2, Completed), "3 must wait for 2");
+            done
+        })
+        .await;
+    })
+    .await;
+}
+
+#[tokio::test]
+async fn live_limit_applies() {
+    let live = Live::new("live-limit", "speed_limit = \"20K\"").await;
+    live.add_bytes("1.bin", 400 * 1024, Duration::ZERO).await; // ~19 s
+    live.run(false, async {
+        until("item 1 runs", || live.is(1, Downloading)).await;
+        live.configure("");
+        until("item 1 is done", || live.is(1, Completed)).await;
+    })
+    .await;
+}
+
+#[tokio::test]
+async fn live_broken_config_keeps_the_old_settings() {
+    let live = Live::new("live-broken", "parallel_downloads = 1").await;
+    live.add("1.bin", Duration::from_millis(2500)).await;
+    live.add("2.bin", Duration::from_millis(2500)).await;
+    let events = live
+        .run(false, async {
+            until("item 1 runs", || live.is(1, Downloading)).await;
+            live.configure("parallel_downloads = 9");
+            // Long enough to be read twice.
+            tokio::time::sleep(Duration::from_millis(2300)).await;
+            assert!(live.is(1, Downloading) && !live.is(2, Downloading));
+            live.configure("parallel_downloads = 2");
+            until("both run", || {
+                live.is(1, Downloading) && live.is(2, Downloading)
+            })
+            .await;
+        })
+        .await;
+    assert_eq!(settings_events(&events), [false, true]);
+}
+
+#[tokio::test]
+async fn live_options_keep_winning() {
+    let live = Live::new("live-fixed", "").await;
+    live.add_bytes("1.bin", 400 * 1024, Duration::from_millis(1200))
+        .await;
+    live.add("2.bin", Duration::ZERO).await;
+    let events = live
+        .run(true, async {
+            until("item 1 runs", || live.is(1, Downloading)).await;
+            live.configure("parallel_downloads = 5\nspeed_limit = \"1K\"");
+            until("item 1 is done", || {
+                assert!(!live.is(2, Downloading) || live.is(1, Completed));
+                live.is(1, Completed)
+            })
+            .await;
+        })
+        .await;
+    assert_eq!(settings_events(&events), [true]);
+}
+
+#[tokio::test]
+async fn live_deleted_config_means_defaults() {
+    let live = Live::new("live-deleted", "parallel_downloads = 1").await;
+    live.add("1.bin", Duration::from_millis(1500)).await;
+    live.add("2.bin", Duration::from_millis(1500)).await;
+    live.run(false, async {
+        until("item 1 runs", || live.is(1, Downloading)).await;
+        std::fs::remove_file(live.dir.join("config.toml")).unwrap();
+        until("both run", || {
+            live.is(1, Downloading) && live.is(2, Downloading)
+        })
+        .await;
+    })
+    .await;
+}
+
+#[tokio::test]
+async fn live_undoing_a_mistake_is_reported() {
+    let config = "parallel_downloads = 2";
+    let live = Live::new("live-undo", config).await;
+    let events = live
+        .run(false, async {
+            // Each time long enough to be read.
+            tokio::time::sleep(Duration::from_millis(300)).await;
+            live.configure("parallel_downloads = 9");
+            tokio::time::sleep(Duration::from_millis(1500)).await;
+            live.configure(config);
+            tokio::time::sleep(Duration::from_millis(1500)).await;
+        })
+        .await;
+    assert_eq!(settings_events(&events), [false, true]);
 }

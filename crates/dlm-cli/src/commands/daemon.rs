@@ -6,12 +6,12 @@ use std::process::ExitCode;
 use std::time::Duration;
 
 use anyhow::Result;
-use dlm_core::config::Config;
+use dlm_core::config::{Config, config_path};
 use dlm_core::limit::RateLimiter;
-use dlm_core::lock::LockKind;
+use dlm_core::lock::{DaemonInfo, LockKind, remove_daemon_info, write_daemon_info};
 use dlm_core::probe::build_client;
 use dlm_core::progress::{ItemResult, ProgressEvent, QueueEvent};
-use dlm_core::runner::{RunOptions, run_queue};
+use dlm_core::runner::{LiveConfig, RunOptions, run_queue};
 use tokio::signal::unix::{SignalKind, signal};
 use tokio::sync::{mpsc, watch};
 
@@ -31,6 +31,11 @@ pub async fn run(args: StartArgs) -> Result<ExitCode> {
         parallel: args.parallel.unwrap_or(config.parallel_downloads),
         limiter: RateLimiter::new(args.limit.or(config.speed_limit_bytes())),
         keep_running: Some(RETRY_AFTER),
+        live: config_path().map(|path| LiveConfig {
+            path,
+            fixed_limit: args.limit.is_some(),
+            fixed_parallel: args.parallel.is_some(),
+        }),
     };
 
     // SIGTERM is how systemd stops a service; SIGINT is Ctrl+C.
@@ -46,6 +51,14 @@ pub async fn run(args: StartArgs) -> Result<ExitCode> {
         code
     });
 
+    let info = DaemonInfo {
+        version: env!("CARGO_PKG_VERSION").into(),
+        limit: args.limit,
+        parallel: args.parallel,
+        pid: Some(std::process::id()),
+    };
+    // Only the window reads this: without it, downloads work all the same.
+    let _ = write_daemon_info(&path, &info);
     let (events, mut rx) = mpsc::unbounded_channel();
     log("dlm daemon running");
     let logger = tokio::spawn(async move {
@@ -57,7 +70,8 @@ pub async fn run(args: StartArgs) -> Result<ExitCode> {
         }
     });
     // Only a signal ends the run; `events` is dropped then, ending `logger`.
-    let summary = run_queue(client, path, config, options, events, stopped).await;
+    let summary = run_queue(client, path.clone(), config, options, events, stopped).await;
+    remove_daemon_info(&path);
     logger.await?;
     summary?;
     Ok(exit_code.await?)
@@ -79,6 +93,10 @@ fn log_line(event: &QueueEvent, started: &mut HashSet<u32>) -> Option<String> {
             event: ProgressEvent::Started { .. },
         } => started.insert(*id).then(|| format!("#{id} started")),
         QueueEvent::Item { .. } => None,
+        QueueEvent::Settings { applied: true } => Some("settings changed".into()),
+        QueueEvent::Settings { applied: false } => {
+            Some("the config file has a mistake; keeping the previous settings".into())
+        }
         QueueEvent::Finished { id, result } => {
             started.remove(id);
             Some(match result {

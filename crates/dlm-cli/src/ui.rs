@@ -95,6 +95,7 @@ pub fn show_queue_progress(mut events: UnboundedReceiver<QueueEvent>) -> JoinHan
                         }
                     }
                 }
+                QueueEvent::Settings { .. } => {} // only the daemon follows the config
             }
         }
     })

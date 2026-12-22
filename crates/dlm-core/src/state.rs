@@ -11,12 +11,29 @@ use crate::probe::Expected;
 /// The state file format this version of dlm reads and writes.
 pub const STATE_VERSION: u32 = 1;
 
+/// How long a finished file stays in [`AppState::recent`]: two days, so
+/// "today" is complete in every time zone.
+const REMEMBER_SECS: u64 = 2 * 24 * 60 * 60;
+
 /// Everything `dlm` remembers between runs.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct AppState {
     pub version: u32,
     pub next_id: u32,
     pub items: Vec<DownloadItem>,
+    /// Files finished in the last two days, for "downloaded today". They stay
+    /// when their item is cleared or removed.
+    #[serde(default)]
+    pub recent: Vec<Finished>,
+}
+
+/// A finished file.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Finished {
+    /// Unix seconds.
+    pub at: u64,
+    /// The file's size.
+    pub bytes: u64,
 }
 
 impl Default for AppState {
@@ -25,6 +42,7 @@ impl Default for AppState {
             version: STATE_VERSION,
             next_id: 1,
             items: Vec::new(),
+            recent: Vec::new(),
         }
     }
 }
@@ -82,19 +100,33 @@ impl AppState {
 
     /// Replaces the saved item with `item.id`, keeping every other change and
     /// the saved `held`: the user may have paused it since `item` was read.
-    /// Returns `false` if the item was removed meanwhile.
+    /// Returns `false` if the item was removed meanwhile. Also notes in
+    /// `recent` when the item has just finished.
     pub fn update_item(path: &Path, item: &DownloadItem) -> Result<bool> {
         Self::modify(path, |state| match state.index_of(item.id) {
             Some(index) => {
-                let held = state.items[index].held;
+                let saved = &state.items[index];
+                let held = saved.held;
+                let just_finished = saved.status != DownloadStatus::Completed
+                    && item.status == DownloadStatus::Completed;
                 state.items[index] = DownloadItem {
                     held,
                     ..item.clone()
                 };
+                if just_finished {
+                    state.remember_finished(unix_now(), item.bytes_done());
+                }
                 Ok(true)
             }
             None => Ok(false),
         })
+    }
+
+    /// Notes that a file of `bytes` finished at `now`, and forgets old ones.
+    fn remember_finished(&mut self, now: u64, bytes: u64) {
+        let oldest = now.saturating_sub(REMEMBER_SECS);
+        self.recent.retain(|finished| finished.at >= oldest);
+        self.recent.push(Finished { at: now, bytes });
     }
 
     /// Writes to `<path>.tmp`, flushes it to disk, then renames it over `path`,
@@ -129,6 +161,14 @@ impl AppState {
         // Make the rename itself durable.
         std::fs::File::open(dir)?.sync_all()
     }
+}
+
+/// Seconds since 1970.
+fn unix_now() -> u64 {
+    SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .map(|d| d.as_secs())
+        .unwrap_or(0)
 }
 
 /// Takes an exclusive lock on `path` without waiting. `None` if another
@@ -255,10 +295,6 @@ pub struct ItemOptions {
 
 impl DownloadItem {
     pub fn new(id: u32, url: String, file_name: Option<String>, output_dir: PathBuf) -> Self {
-        let created_at = SystemTime::now()
-            .duration_since(UNIX_EPOCH)
-            .map(|d| d.as_secs())
-            .unwrap_or(0);
         Self {
             id,
             url,
@@ -270,7 +306,7 @@ impl DownloadItem {
             last_modified: None,
             segments: Vec::new(),
             status: DownloadStatus::Queued,
-            created_at,
+            created_at: unix_now(),
             error_message: None,
             segment_count: None,
             headers: Vec::new(),
@@ -365,6 +401,7 @@ mod tests {
             version: 1,
             next_id: 2,
             items: vec![item],
+            recent: Vec::new(),
         }
     }
 
@@ -409,6 +446,7 @@ mod tests {
         let state = AppState::load(&path).unwrap();
         assert!(state.items[0].headers.is_empty());
         assert!(state.items[0].cookies.is_empty());
+        assert!(state.recent.is_empty());
     }
 
     #[test]
@@ -511,6 +549,73 @@ mod tests {
         let saved = &AppState::load(&path).unwrap().items[0];
         assert!(saved.held, "saving progress erased the pause");
         assert_eq!(saved.segments[0].downloaded, 90);
+    }
+
+    /// Saves `sample()` at a new path and finishes its item, 100 bytes long.
+    fn finish_sample(name: &str) -> (PathBuf, DownloadItem) {
+        let path = temp_file(name);
+        sample().save(&path).unwrap();
+        let mut item = sample().items[0].clone();
+        item.segments[0].downloaded = 100;
+        item.status = DownloadStatus::Completed;
+        assert!(AppState::update_item(&path, &item).unwrap());
+        (path, item)
+    }
+
+    #[test]
+    fn finishing_is_remembered() {
+        let before = unix_now();
+        let (path, _) = finish_sample("finished");
+        let recent = AppState::load(&path).unwrap().recent;
+        assert_eq!(recent.len(), 1);
+        assert_eq!(recent[0].bytes, 100);
+        assert!((before..=unix_now()).contains(&recent[0].at));
+    }
+
+    #[test]
+    fn progress_is_not_remembered() {
+        let path = temp_file("unfinished");
+        sample().save(&path).unwrap();
+        AppState::update_item(&path, &sample().items[0]).unwrap();
+        assert!(AppState::load(&path).unwrap().recent.is_empty());
+    }
+
+    #[test]
+    fn counted_once_when_saved_twice() {
+        let (path, item) = finish_sample("finished-twice");
+        AppState::update_item(&path, &item).unwrap();
+        assert_eq!(AppState::load(&path).unwrap().recent.len(), 1);
+    }
+
+    #[test]
+    fn recent_survives_clear_and_remove() {
+        let (path, _) = finish_sample("finished-clear");
+        let mut state = AppState::load(&path).unwrap();
+        assert_eq!(state.clear_completed(), 1);
+        assert_eq!(state.recent.len(), 1);
+        let mut state = AppState::load(&path).unwrap();
+        state.remove(1).unwrap();
+        assert_eq!(state.recent.len(), 1);
+    }
+
+    #[test]
+    fn old_entries_are_dropped() {
+        const DAY: u64 = 24 * 60 * 60;
+        let now = 100 * DAY;
+        let entry = |at| Finished { at, bytes: 1 };
+        let mut state = AppState {
+            recent: vec![entry(now - 3 * DAY), entry(now - DAY)],
+            ..AppState::default()
+        };
+        state.remember_finished(now, 1);
+        assert_eq!(state.recent, [entry(now - DAY), entry(now)]);
+    }
+
+    #[test]
+    fn a_clock_near_zero_is_no_problem() {
+        let mut state = AppState::default();
+        state.remember_finished(5, 1);
+        assert_eq!(state.recent.len(), 1);
     }
 
     #[test]

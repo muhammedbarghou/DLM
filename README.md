@@ -1,6 +1,6 @@
 # dlm
 
-A small, fast command-line download manager for Linux, written in Rust.
+A small, fast download manager for Linux, written in Rust. For the terminal, with a window if you want one.
 
 - Downloads files over HTTP and HTTPS with a progress bar.
 - Resumes interrupted downloads, even after a reboot.
@@ -8,8 +8,21 @@ A small, fast command-line download manager for Linux, written in Rust.
 - Keeps a simple queue of URLs, and pauses or resumes single downloads.
 - Keeps downloading in the background with the optional `dlm daemon`.
 - Takes over the downloads you click in Brave, Chrome or Chromium, if you want.
+- Shows and controls everything in a desktop window, if you want.
+
+![The dlm window with a list of downloads](docs/window.png)
 
 ## Install
+
+**With the window**, on Ubuntu 24.04 or newer, or Debian 13 or newer: download `dlm_<version>_amd64.deb` from the [latest release](https://github.com/muhammedbarghou/DLM/releases/latest), then:
+
+```bash
+sudo apt install ./dlm_*_amd64.deb
+```
+
+It contains the window and the `dlm` command. If you installed `dlm` another way before, see [Coming from another installation](#coming-from-another-installation).
+
+The other ways install only the `dlm` command:
 
 **With Rust** ([rustup.rs](https://rustup.rs)), from crates.io:
 
@@ -124,7 +137,7 @@ systemctl --user enable --now dlm
 - **Watch:** `dlm start` shows its downloads live. Ctrl+C closes only the view. `dlm tui` works too, and quitting it leaves the downloads running.
 - **Network problems:** if the connection is down or the server is busy, it tries again every minute. Other errors, like a wrong address, wait for `dlm resume`.
 - **Restarts:** when it starts, it continues interrupted downloads and tries failed ones again. Downloads you paused stay paused.
-- **Settings:** it reads the config file when it starts. After a change, run `systemctl --user restart dlm`.
+- **Settings:** a change in the config file works within about a second. Running downloads take over only the speed limit; the rest is for downloads that start afterwards. If the file has a mistake, the previous settings stay. `--limit` and `--parallel` win over the file. A changed `download_dir` is only for downloads you add afterwards.
 - **Log:** `journalctl --user -u dlm`. It names downloads by ID only, never by URL.
 - **Logging out** stops it, unless you run `loginctl enable-linger` once.
 - **To remove it:** `systemctl --user disable --now dlm`, then delete the `dlm.service` file.
@@ -147,12 +160,45 @@ The extension's button opens a panel with the whole queue. There you can pause, 
 **Your browser keeps a download** when dlm can't take it, and the panel says why. For example, dlm isn't running, or the site gives dlm a different file, as with some forms. It also keeps private windows, files a page makes itself, and downloads started by other extensions.
 
 - **After updating dlm:** restart the daemon with `systemctl --user restart dlm`, run `dlm browser install` again, and press Reload on the extension.
+- **To see which browsers are set up:** `dlm browser status`. It can't tell whether you loaded the extension.
 - **To remove it:** run `dlm browser remove`, then remove the extension in the browser.
 - **Links that work only once** may fail in dlm, because your browser has already used them. Usually the browser's own download then continues. If dlm was busy and had to queue the file, it fails later and you get a notification; click the link again.
 - **After a long pause,** a file behind a login may fail to continue, because its cookies expired. Remove it and click the link again.
 - **Forms:** if the site doesn't say how big the file is, dlm can't always tell that it got something else, such as the same report without your filters. Turn catching off for those.
 - **"Save link as":** the file still goes to `download_dir`. Your browser asks the extension before it asks you for a folder.
 - **Browsers installed as Snap or Flatpak** aren't found.
+
+### The window
+
+Open **dlm** from your applications, or run `dlm-gui`. It shows the same queue as the terminal and the browser panel.
+
+- **Add** a link at the top. The button next to it lets you choose the name, folder, parts and checksum first.
+- **Click a download** for its details and the progress of each part.
+- **Filter** by status or kind of file in the sidebar.
+- **Settings** has the download folder, downloads at once, parts per file, speed limit, start with the computer, your browser, and light or dark. Changes work right away.
+
+The window starts [`dlm daemon`](#keep-downloading-in-the-background) if nothing downloads the queue yet. Closing the window stops nothing. If downloads don't run, a bar at the top says why.
+
+"Downloaded today" counts the files that finished today. An older `dlm` that uses the same queue resets it, so update every `dlm` on your computer together.
+
+#### Coming from another installation
+
+The package puts `dlm` into `/usr/bin`. Remove the old one, so you don't have two versions:
+
+```bash
+cargo uninstall dlm-cli
+```
+
+If you downloaded the binary instead, delete `~/.local/bin/dlm`. Then open the window:
+
+1. In **Settings**, "Start with the computer" may say that it points to a missing dlm. Press **Repair**.
+2. Under **Browser**, press **Set up**, then Reload on the extension.
+
+If you wrote the service file yourself in an unusual way, for example with `/usr/bin/env`, the window doesn't change it. It tells you which file to edit.
+
+#### After an update
+
+Close the window and open it again. If the daemon is still the old one, the bar at the top says so: press **Restart**. Running downloads are saved and continue.
 
 ### Full-screen view
 
@@ -207,6 +253,8 @@ Command-line options override the config file. An unknown key or a value out of 
 | `~/.config/dlm/config.toml` | Settings (optional) |
 | `~/.local/share/dlm/state.json` | The queue and download progress |
 | `<download folder>/<name>.<id>.part` | A download in progress |
+| `~/.local/share/dlm/daemon.json` | The version and options of the running daemon |
+| `~/.local/share/dlm/daemon.log` | What the daemon said, if the window started it |
 | `~/.local/share/dlm/extension/` | The browser extension, written by `dlm browser install` |
 
 `dlm` follows the XDG base directory variables (`XDG_CONFIG_HOME`, `XDG_DATA_HOME`).
@@ -240,6 +288,15 @@ cargo test
 
 The tests use a local fake server and need no internet. CI runs these checks and `cargo audit` on every push.
 
+The window is in `crates/dlm-gui` and isn't built by default. It needs `libwebkit2gtk-4.1-dev`, and its page tests need Node 22 or newer and Chrome, Chromium or Brave:
+
+```bash
+cargo run -p dlm-gui
+cargo test -p dlm-gui
+node --test --test-concurrency=2 'crates/dlm-gui/tests/page/*.test.mjs'
+scripts/build-deb.sh
+```
+
 ## Releasing
 
 1. Bump `version` in `[workspace.package]` in `Cargo.toml`, and the `dlm-core` version on the dependency line in `crates/dlm-cli/Cargo.toml`, to the same new version.
@@ -250,7 +307,7 @@ The tests use a local fake server and need no internet. CI runs these checks and
    git tag vX.Y.Z && git push origin vX.Y.Z
    ```
 
-The `release.yml` workflow then checks that the tag matches the version, runs the same checks as CI, publishes `dlm-core` and then `dlm-cli` to crates.io, builds the Linux binary, and creates the GitHub Release.
+The `release.yml` workflow then checks that the tag matches the version, runs the same checks as CI, publishes `dlm-core` and then `dlm-cli` to crates.io, builds the Linux binary and the `.deb`, and creates the GitHub Release.
 
 ## License
 

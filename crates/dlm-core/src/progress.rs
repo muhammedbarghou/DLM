@@ -31,6 +31,11 @@ pub enum QueueEvent {
         id: u32,
         result: ItemResult,
     },
+    /// The config file changed. `applied: false`: it has a mistake, and the
+    /// previous settings stay.
+    Settings {
+        applied: bool,
+    },
 }
 
 /// How one queue item ended in this run.

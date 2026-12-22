@@ -5,6 +5,7 @@ use dlm_core::config::Config;
 use dlm_core::downloader::{Outcome, download};
 use dlm_core::limit::RateLimiter;
 use dlm_core::probe::build_client;
+use dlm_core::progress::ProgressEvent;
 use dlm_core::state::DownloadItem;
 use tokio::sync::{mpsc, watch};
 use wiremock::matchers::method;
@@ -90,16 +91,19 @@ async fn limited_download_takes_expected_time() {
 async fn cancel_while_limited_pauses_quickly() {
     let (_server, mut item, config) = setup("cancel").await;
     let client = build_client(&config).unwrap();
-    let (tx, _rx) = mpsc::unbounded_channel();
+    let (tx, mut rx) = mpsc::unbounded_channel();
     let (cancel_tx, cancel_rx) = watch::channel(false);
     let limiter = RateLimiter::new(Some(10 * 1024));
     let canceller = tokio::spawn(async move {
-        tokio::time::sleep(Duration::from_millis(300)).await;
+        // Not after a fixed time: on a busy computer nothing may be there yet.
+        while let Some(event) = rx.recv().await {
+            if matches!(event, ProgressEvent::Progress { downloaded } if downloaded > 0) {
+                break;
+            }
+        }
         cancel_tx.send(true).unwrap();
-        // Keep the sender alive so the receiver doesn't see it dropped.
-        tokio::time::sleep(Duration::from_secs(30)).await;
+        Instant::now()
     });
-    let start = Instant::now();
     let outcome = download(
         &client,
         &mut item,
@@ -111,10 +115,41 @@ async fn cancel_while_limited_pauses_quickly() {
     )
     .await
     .unwrap();
-    let elapsed = start.elapsed();
-    canceller.abort();
+    let elapsed = canceller.await.unwrap().elapsed();
     assert_eq!(outcome, Outcome::Paused);
     assert!(item.downloaded() > 0);
-    // At 10 KiB/s the file needs ~20 s; cancel at 0.3 s must stop it within 1 s.
-    assert!(elapsed < Duration::from_millis(1300), "{elapsed:?}");
+    // At 10 KiB/s the file needs ~20 s; cancelling must stop it within 1 s.
+    assert!(elapsed < Duration::from_secs(1), "{elapsed:?}");
+}
+
+#[tokio::test]
+async fn limit_changes_during_a_download() {
+    let (_server, mut item, config) = setup("change").await;
+    let client = build_client(&config).unwrap();
+    let (tx, _rx) = mpsc::unbounded_channel();
+    let (_cancel_tx, cancel_rx) = watch::channel(false);
+    let limiter = RateLimiter::new(Some(20 * 1024)); // ~14 s for the whole file
+    let faster = limiter.clone();
+    tokio::spawn(async move {
+        tokio::time::sleep(Duration::from_secs(1)).await;
+        faster.set_rate(None);
+    });
+    let mut checkpoint = |_: &DownloadItem| Ok(());
+    let work = download(
+        &client,
+        &mut item,
+        &config,
+        &limiter,
+        &tx,
+        cancel_rx,
+        &mut checkpoint,
+    );
+    let outcome = tokio::time::timeout(Duration::from_secs(5), work)
+        .await
+        .expect("it should speed up")
+        .unwrap();
+    let Outcome::Completed(path) = outcome else {
+        panic!("expected Completed")
+    };
+    assert_eq!(std::fs::read(path).unwrap(), data());
 }
