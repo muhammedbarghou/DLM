@@ -3,6 +3,7 @@
 //!
 //! Nothing else may be written to stdout: it would break the connection.
 
+pub mod install;
 mod messages;
 mod take;
 

@@ -52,11 +52,24 @@ enum Command {
     Get(GetArgs),
     /// Open the full-screen queue view
     Tui(StartArgs),
+    /// Connect dlm to your browser, so clicked downloads go to dlm
+    Browser {
+        #[command(subcommand)]
+        action: BrowserAction,
+    },
     /// Show configuration information
     Config {
         #[command(subcommand)]
         action: ConfigAction,
     },
+}
+
+#[derive(Subcommand)]
+enum BrowserAction {
+    /// Set up Brave, Chrome and Chromium, and write the extension to load there
+    Install,
+    /// Undo `dlm browser install`
+    Remove,
 }
 
 #[derive(Subcommand)]
@@ -137,6 +150,10 @@ async fn run_command(command: Command) -> anyhow::Result<ExitCode> {
         Command::Remove { id, delete_file } => commands::remove::run(id, delete_file),
         Command::Clear => commands::clear::run(),
         Command::Tui(args) => tui::run(args.limit, args.parallel).await,
+        Command::Browser { action } => match action {
+            BrowserAction::Install => browser::install::run_install(),
+            BrowserAction::Remove => browser::install::run_remove(),
+        },
         Command::Config {
             action: ConfigAction::Path,
         } => commands::config::path(),
@@ -284,6 +301,23 @@ mod tests {
         assert!(matches!(
             parse(&["dlm", "resume"]),
             Command::Resume { id: None }
+        ));
+    }
+
+    #[test]
+    fn parses_browser_install_and_remove() {
+        let parse = |args: &[&str]| Cli::try_parse_from(args).unwrap().command;
+        assert!(matches!(
+            parse(&["dlm", "browser", "install"]),
+            Command::Browser {
+                action: BrowserAction::Install
+            }
+        ));
+        assert!(matches!(
+            parse(&["dlm", "browser", "remove"]),
+            Command::Browser {
+                action: BrowserAction::Remove
+            }
         ));
     }
 
