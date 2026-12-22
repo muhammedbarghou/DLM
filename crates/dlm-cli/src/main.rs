@@ -70,6 +70,12 @@ enum BrowserAction {
     Install,
     /// Undo `dlm browser install`
     Remove,
+    /// Show which browsers are set up
+    Status {
+        /// For programs
+        #[arg(long)]
+        json: bool,
+    },
 }
 
 #[derive(Subcommand)]
@@ -153,6 +159,7 @@ async fn run_command(command: Command) -> anyhow::Result<ExitCode> {
         Command::Browser { action } => match action {
             BrowserAction::Install => browser::install::run_install(),
             BrowserAction::Remove => browser::install::run_remove(),
+            BrowserAction::Status { json } => browser::install::run_status(json),
         },
         Command::Config {
             action: ConfigAction::Path,
@@ -317,6 +324,12 @@ mod tests {
             parse(&["dlm", "browser", "remove"]),
             Command::Browser {
                 action: BrowserAction::Remove
+            }
+        ));
+        assert!(matches!(
+            parse(&["dlm", "browser", "status", "--json"]),
+            Command::Browser {
+                action: BrowserAction::Status { json: true }
             }
         ));
     }

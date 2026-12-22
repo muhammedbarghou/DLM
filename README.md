@@ -147,6 +147,7 @@ The extension's button opens a panel with the whole queue. There you can pause, 
 **Your browser keeps a download** when dlm can't take it, and the panel says why. For example, dlm isn't running, or the site gives dlm a different file, as with some forms. It also keeps private windows, files a page makes itself, and downloads started by other extensions.
 
 - **After updating dlm:** restart the daemon with `systemctl --user restart dlm`, run `dlm browser install` again, and press Reload on the extension.
+- **To see which browsers are set up:** `dlm browser status`. It can't tell whether you loaded the extension.
 - **To remove it:** run `dlm browser remove`, then remove the extension in the browser.
 - **Links that work only once** may fail in dlm, because your browser has already used them. Usually the browser's own download then continues. If dlm was busy and had to queue the file, it fails later and you get a notification; click the link again.
 - **After a long pause,** a file behind a login may fail to continue, because its cookies expired. Remove it and click the link again.
@@ -207,6 +208,7 @@ Command-line options override the config file. An unknown key or a value out of 
 | `~/.config/dlm/config.toml` | Settings (optional) |
 | `~/.local/share/dlm/state.json` | The queue and download progress |
 | `<download folder>/<name>.<id>.part` | A download in progress |
+| `~/.local/share/dlm/daemon.json` | The version and options of the running daemon |
 | `~/.local/share/dlm/extension/` | The browser extension, written by `dlm browser install` |
 
 `dlm` follows the XDG base directory variables (`XDG_CONFIG_HOME`, `XDG_DATA_HOME`).

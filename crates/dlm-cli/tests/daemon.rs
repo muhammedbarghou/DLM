@@ -5,6 +5,7 @@ mod common;
 use std::time::Duration;
 
 use common::{Home, SLOW, data, file_server, wait_until};
+use dlm_core::lock::{DaemonInfo, daemon_info};
 use dlm_core::state::DownloadStatus;
 use wiremock::matchers::path;
 use wiremock::{Mock, MockServer, ResponseTemplate};
@@ -220,4 +221,22 @@ async fn daemon_follows_the_config_file() {
     let output = daemon.output();
     assert!(output.contains("settings changed"), "{output}");
     assert!(!output.contains("50K"), "{output}");
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn daemon_says_what_it_runs_with() {
+    let home = Home::new("info");
+    let mut daemon = home.daemon(&["--limit", "2M"]).await;
+    let info = daemon_info(&home.state_file()).unwrap();
+    let expected = DaemonInfo {
+        version: env!("CARGO_PKG_VERSION").into(),
+        limit: Some(2 * 1024 * 1024),
+        parallel: None,
+    };
+    assert_eq!(info, Some(expected));
+
+    daemon.signal("-TERM");
+    daemon.wait().await;
+    let file = home.state_file().with_file_name("daemon.json");
+    assert!(!file.exists());
 }

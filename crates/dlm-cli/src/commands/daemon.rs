@@ -8,7 +8,7 @@ use std::time::Duration;
 use anyhow::Result;
 use dlm_core::config::{Config, config_path};
 use dlm_core::limit::RateLimiter;
-use dlm_core::lock::LockKind;
+use dlm_core::lock::{DaemonInfo, LockKind, remove_daemon_info, write_daemon_info};
 use dlm_core::probe::build_client;
 use dlm_core::progress::{ItemResult, ProgressEvent, QueueEvent};
 use dlm_core::runner::{LiveConfig, RunOptions, run_queue};
@@ -51,6 +51,13 @@ pub async fn run(args: StartArgs) -> Result<ExitCode> {
         code
     });
 
+    let info = DaemonInfo {
+        version: env!("CARGO_PKG_VERSION").into(),
+        limit: args.limit,
+        parallel: args.parallel,
+    };
+    // Only the window reads this: without it, downloads work all the same.
+    let _ = write_daemon_info(&path, &info);
     let (events, mut rx) = mpsc::unbounded_channel();
     log("dlm daemon running");
     let logger = tokio::spawn(async move {
@@ -62,7 +69,8 @@ pub async fn run(args: StartArgs) -> Result<ExitCode> {
         }
     });
     // Only a signal ends the run; `events` is dropped then, ending `logger`.
-    let summary = run_queue(client, path, config, options, events, stopped).await;
+    let summary = run_queue(client, path.clone(), config, options, events, stopped).await;
+    remove_daemon_info(&path);
     logger.await?;
     summary?;
     Ok(exit_code.await?)
