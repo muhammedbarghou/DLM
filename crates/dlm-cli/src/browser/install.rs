@@ -28,6 +28,10 @@ const EXTENSION_FILES: &[(&str, &[u8])] = &[
         "background.js",
         include_bytes!("../../extension/background.js"),
     ),
+    ("common.js", include_bytes!("../../extension/common.js")),
+    ("popup.html", include_bytes!("../../extension/popup.html")),
+    ("popup.css", include_bytes!("../../extension/popup.css")),
+    ("popup.js", include_bytes!("../../extension/popup.js")),
 ];
 
 pub fn run_install() -> Result<ExitCode> {
@@ -266,10 +270,21 @@ mod tests {
     }
 
     #[test]
+    fn every_extension_file_is_shipped() {
+        let folder = Path::new(env!("CARGO_MANIFEST_DIR")).join("extension");
+        for entry in fs::read_dir(folder).unwrap() {
+            let name = entry.unwrap().file_name();
+            let shipped = EXTENSION_FILES.iter().any(|(n, _)| name == *n);
+            assert!(shipped, "{name:?} is missing in EXTENSION_FILES");
+        }
+    }
+
+    #[test]
     fn manifest_names_only_files_we_ship() {
         let manifest: Value = serde_json::from_slice(EXTENSION_FILES[0].1).unwrap();
         let shipped = |name: &Value| EXTENSION_FILES.iter().any(|(n, _)| name == n);
         assert!(shipped(&manifest["icons"]["128"]));
         assert!(shipped(&manifest["background"]["service_worker"]));
+        assert!(shipped(&manifest["action"]["default_popup"]));
     }
 }

@@ -1,0 +1,32 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <title>dlm</title>
+    <link rel="stylesheet" href="popup.css" />
+    <script type="module" src="popup.js"></script>
+  </head>
+  <body>
+    <header>
+      <h1>dlm</h1>
+      <label>Catch downloads <input type="checkbox" role="switch" id="enabled" /></label>
+    </header>
+    <p id="error" role="alert" hidden></p>
+    <p id="refusal" hidden></p>
+    <p id="empty" hidden>No downloads yet</p>
+    <ul id="items"></ul>
+    <footer>
+      <button id="toggle-all" disabled>Pause all</button>
+      <button id="clear" disabled>Clear done</button>
+    </footer>
+
+    <template id="row">
+      <li>
+        <span class="name"></span>
+        <span class="buttons"><button class="main"></button><button class="remove">✕</button></span>
+        <progress max="1" hidden></progress>
+        <span class="status"></span>
+      </li>
+    </template>
+  </body>
+</html>
