@@ -2,9 +2,22 @@
 
 import { call, chooseFolder } from "./backend.js";
 import * as list from "./list.js";
+import { wholeNumber } from "./page.js";
 import * as problem from "./problem.js";
 
 const $ = (id) => document.getElementById(id);
+
+/** Runs `action` on submit, but not again while it still runs. */
+function onSubmit(form, action) {
+  let isRunning = false;
+  form.addEventListener("submit", async (event) => {
+    event.preventDefault();
+    if (isRunning) return; // a double click
+    isRunning = true;
+    await action();
+    isRunning = false;
+  });
+}
 
 /** Adds `download`; returns the mistakes, none if it worked. */
 async function add(download) {
@@ -26,8 +39,7 @@ function showLinkError(text) {
 
 function startField() {
   $("link").addEventListener("input", () => showLinkError(""));
-  $("add").addEventListener("submit", async (event) => {
-    event.preventDefault();
+  onSubmit($("add"), async () => {
     const link = $("link").value;
     const [mistake] = await add({ link });
     showLinkError(mistake?.text ?? "");
@@ -62,14 +74,13 @@ function startDialog() {
     if (folder) field("folder").value = folder;
   });
   form.querySelector(".cancel").addEventListener("click", () => dialog.close());
-  form.addEventListener("submit", async (event) => {
-    event.preventDefault();
+  onSubmit(form, async () => {
     const text = (name) => field(name).value;
     const mistakes = await add({
       link: text("link"),
       name: text("name"),
       folder: text("folder"),
-      parts: text("parts") ? Number(text("parts")) : null,
+      parts: wholeNumber(field("parts")),
       sha256: text("sha256"),
     });
     showMistakes(mistakes);

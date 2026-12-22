@@ -119,6 +119,38 @@ describe("actions", { concurrency: 4 }, () => {
       assert.equal(await page.run(`document.getElementById("toggle-all").disabled`), true);
     }));
 
+  test("a failed download doesn't hide Resume all", () =>
+    onPage([item(1, { shown: "Paused" }), item(2, { shown: "Failed" })], {}, async (page) => {
+      assert.equal(await page.run(`document.getElementById("toggle-all").textContent.trim()`), "Resume all");
+      await page.send("queue", { items: [item(2, { shown: "Failed" })], recent: [] });
+      assert.equal(await page.run(`document.getElementById("toggle-all").disabled`), true);
+    }));
+
+  test("a double click adds only once", () =>
+    onPage([], { add: 1 }, async (page) => {
+      await page.run(`window.fakeDelay = 100; document.getElementById("link").value = "https://x.test/a"`);
+      const add = `document.querySelector("#add .primary").click()`;
+      await page.run(`${add}; ${add}`);
+      await page.until(`document.getElementById("link").value === ""`);
+      await page.run(add.replace(".click()", ".blur()"));
+      assert.equal(await page.run(`${calls}.filter(([name]) => name === "add").length`), 1);
+      assert.equal(await page.run(`document.getElementById("link-error").checkVisibility()`), false);
+    }));
+
+  test("parts that aren't a whole number are a mistake in that field", () =>
+    onPage([], { add: 1 }, async (page) => {
+      await click(page, "#options");
+      await page.run(`document.querySelector('#add-dialog [name="link"]').value = "https://x.test/a"`);
+      for (const [text, sent] of [["2.5", 0], ["-1", 0], ["300", 255], ["e", 0]]) {
+        await page.run(`${calls}.length = 0; window.fakeReplies.add = { error: [{ field: "parts", text: "1 to 16" }] }; document.querySelector('#add-dialog [name="parts"]').select()`);
+        await page.run(`document.querySelector('#add-dialog [name="parts"]').focus()`);
+        await page.type(text);
+        await click(page, "#add-dialog .primary");
+        await page.until(`${calls}.length > 0`);
+        assert.equal((await page.run(calls))[0][1].new.parts, sent, text);
+      }
+    }));
+
   test("a failed action says why", () =>
     onPage([item(1)], { pause: { error: "no download with ID 1" } }, async (page) => {
       await click(page, `[data-id="1"] .main`);

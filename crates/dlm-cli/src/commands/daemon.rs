@@ -55,6 +55,7 @@ pub async fn run(args: StartArgs) -> Result<ExitCode> {
         version: env!("CARGO_PKG_VERSION").into(),
         limit: args.limit,
         parallel: args.parallel,
+        pid: Some(std::process::id()),
     };
     // Only the window reads this: without it, downloads work all the same.
     let _ = write_daemon_info(&path, &info);

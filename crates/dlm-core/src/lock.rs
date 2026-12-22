@@ -78,6 +78,9 @@ pub struct DaemonInfo {
     pub limit: Option<u64>,
     /// `--parallel`, if given.
     pub parallel: Option<u8>,
+    /// The daemon's process.
+    #[serde(default)]
+    pub pid: Option<u32>,
 }
 
 /// Written by the daemon once it holds the queue lock.
@@ -123,6 +126,7 @@ mod tests {
             version: "1.2.3".into(),
             limit: Some(2048),
             parallel: None,
+            pid: None,
         }
     }
 

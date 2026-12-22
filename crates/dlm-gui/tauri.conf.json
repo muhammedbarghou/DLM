@@ -36,7 +36,7 @@
       "deb": {
         "section": "net",
         "desktopTemplate": "dlm.desktop",
-        "depends": ["xdg-utils"],
+        "depends": ["libc6 (>= 2.39)", "xdg-utils"],
         "files": {
           "/usr/bin/dlm": "../../target/deb/dlm",
           "/usr/share/doc/dlm/copyright": "../../LICENSE",

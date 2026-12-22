@@ -1,16 +1,20 @@
 //! Makes sure something downloads the queue: finds `dlm`, starts its daemon,
 //! and says when nothing downloads. The window never downloads itself.
 
+use std::cmp::Ordering;
 use std::ffi::OsStr;
 use std::fs::File;
+use std::ops::Range;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
+use std::sync::{Arc, Mutex, MutexGuard};
 use std::time::{Duration, Instant};
 
-use anyhow::{Context, Result, ensure};
+use anyhow::{Context, Result, bail, ensure};
 use dlm_core::config::config_path;
 use dlm_core::control::{queue_is_running, queue_lock_path};
 use dlm_core::error::Error;
+use dlm_core::files;
 use dlm_core::lock::{LockKind, daemon_info, lock_holder};
 use dlm_core::state::{AppState, DownloadItem, DownloadStatus, state_path};
 use serde::Serialize;
@@ -35,6 +39,8 @@ pub struct Env {
     /// The systemd service from the README; it may not exist.
     pub service_file: PathBuf,
     pub patience: Duration,
+    /// Held while a daemon is started or stopped: only one at a time.
+    pub busy: Arc<Mutex<()>>,
 }
 
 impl Env {
@@ -53,6 +59,7 @@ impl Env {
             config_file: config.clone(),
             service_file: config_dir.join("systemd/user/dlm.service"),
             patience: PATIENCE,
+            busy: Arc::default(),
         })
     }
 }
@@ -68,6 +75,8 @@ pub enum Problem {
     OldDaemon {
         fix: Fix,
     },
+    /// dlm was updated while this window was open.
+    NewerDaemon,
     /// The queue's file can't be read.
     Unreadable {
         text: String,
@@ -78,11 +87,14 @@ pub enum Problem {
 #[derive(Debug, Clone, PartialEq, Serialize)]
 #[serde(tag = "how")]
 pub enum Fix {
-    /// The service starts the right `dlm`; it only runs since before the update.
+    /// The right `dlm` would start; the daemon only runs since before the update.
     Restart,
     /// The service starts another `dlm`, at this path.
     UseThisDlm { instead_of: String },
-    /// It isn't the service: the user has to stop it.
+    /// The service file is written by hand in a way we don't change.
+    EditService { file: String },
+    /// It isn't the service and too old to say its process ID: the user has
+    /// to stop it.
     StopIt,
 }
 
@@ -111,6 +123,16 @@ pub fn find_dlm(own_exe: &Path, path: &OsStr) -> Option<PathBuf> {
 /// Starts the daemon unless somebody already downloads the queue. The error
 /// is the reason, for the user.
 pub fn start(env: &Env) -> std::result::Result<(), String> {
+    let _busy = busy(env);
+    start_unless_running(env)
+}
+
+/// The lock is only a queue: a panic leaves nothing half-done in it.
+fn busy(env: &Env) -> MutexGuard<'_, ()> {
+    env.busy.lock().unwrap_or_else(|e| e.into_inner())
+}
+
+fn start_unless_running(env: &Env) -> std::result::Result<(), String> {
     if somebody_downloads(env) {
         return Ok(());
     }
@@ -151,10 +173,22 @@ fn start_directly(env: &Env) -> std::result::Result<(), String> {
         return Ok(());
     }
     let log = std::fs::read_to_string(&log_path).unwrap_or_default();
-    let last_line = log.lines().rfind(|line| !line.trim().is_empty());
-    Err(match last_line {
-        Some(line) if quit => line.trim_start_matches("error: ").to_string(),
-        _ => format!("the daemon didn't start within {:?}", env.patience),
+    Err(reason(&log)
+        .filter(|_| quit)
+        .unwrap_or_else(|| format!("the daemon didn't start within {:?}", env.patience)))
+}
+
+/// Why dlm quit, from what it printed. A mistake in the config comes in
+/// several lines: the first names the file, the last says what is wrong, and
+/// between them is a drawing that needs a fixed-width font.
+fn reason(log: &str) -> Option<String> {
+    let lines: Vec<&str> = log.lines().filter(|l| !l.trim().is_empty()).collect();
+    let last = *lines.last()?;
+    let first = lines.iter().rev().find_map(|l| l.strip_prefix("error: "));
+    Some(match first {
+        Some(first) if !last.starts_with("error: ") => format!("{first}: {last}"),
+        Some(first) => first.to_string(),
+        None => last.to_string(),
     })
 }
 
@@ -190,26 +224,41 @@ fn systemctl(env: &Env, args: &[&str]) -> Result<()> {
     Ok(())
 }
 
-/// Restarts the service, for example after an update.
+/// Replaces the running daemon by a new one, for example after an update.
+/// Its downloads are saved and continue.
 pub fn restart(env: &Env) -> std::result::Result<(), String> {
-    systemctl(env, &["restart", "dlm"]).map_err(|e| e.to_string())?;
-    if wait_until_downloading(env, || false) {
-        Ok(())
-    } else {
-        start(env)
+    let _busy = busy(env);
+    if systemctl(env, &["is-active", "dlm"]).is_ok() {
+        systemctl(env, &["restart", "dlm"]).map_err(|e| e.to_string())?;
+        wait_until_downloading(env, || false);
+    } else if let Some(pid) = daemon_pid(env) {
+        // SIGTERM: it saves its progress before it stops.
+        let sent = Command::new("kill").arg(pid.to_string()).status();
+        sent.map_err(|e| format!("could not stop the daemon: {e}"))?;
+        let began = Instant::now();
+        while somebody_downloads(env) {
+            if began.elapsed() >= 3 * env.patience {
+                return Err("the old daemon doesn't stop".into());
+            }
+            std::thread::sleep(Duration::from_millis(50));
+        }
     }
+    start_unless_running(env)
+}
+
+/// The process of the running daemon, if it is new enough to say so.
+fn daemon_pid(env: &Env) -> Option<u32> {
+    daemon_info(&env.state_file).ok()??.pid
 }
 
 pub fn autostart(env: &Env) -> Autostart {
-    let Some(dlm) = service_dlm(env) else {
+    let service = Service::read(env);
+    if service == Service::Missing || systemctl(env, &["is-enabled", "dlm"]).is_err() {
         return Autostart::Off;
-    };
-    if systemctl(env, &["is-enabled", "dlm"]).is_err() {
-        Autostart::Off
-    } else if Path::new(&dlm).is_file() {
-        Autostart::On
-    } else {
-        Autostart::Broken { dlm }
+    }
+    match service {
+        Service::Starts { dlm, .. } if !Path::new(&dlm).is_file() => Autostart::Broken { dlm },
+        _ => Autostart::On,
     }
 }
 
@@ -228,26 +277,21 @@ pub fn set_autostart(env: &Env, on: bool) -> Result<()> {
     systemctl(env, &["enable", "dlm"])
 }
 
-/// Makes the service start this window's `dlm`. Changes only that line.
+/// Makes the service start this window's `dlm`. Changes only the program's
+/// name, and nothing at all in a file it doesn't fully understand.
 pub fn repair_service(env: &Env) -> Result<()> {
-    let dlm = quoted(env.dlm.as_ref().context(NO_DLM)?)?;
-    let text = std::fs::read_to_string(&env.service_file)
-        .with_context(|| format!("could not read {}", env.service_file.display()))?;
-    let mut new = String::new();
-    for line in text.split_inclusive('\n') {
-        match line.strip_prefix(EXEC_START) {
-            Some(command) => {
-                let (_, arguments) = split_program(command);
-                new.push_str(&format!("{EXEC_START}{dlm}{arguments}"));
-            }
-            None => new.push_str(line),
-        }
-    }
-    write_service(env, &new)?;
+    let ours = quoted(env.dlm.as_ref().context(NO_DLM)?)?;
+    let Service::Starts { at, .. } = Service::read(env) else {
+        bail!(
+            "this service is written by hand; change its ExecStart yourself: {}",
+            env.service_file.display()
+        );
+    };
+    let mut text = std::fs::read_to_string(&env.service_file)?;
+    text.replace_range(at, &ours);
+    write_service(env, &text)?;
     systemctl(env, &["daemon-reload"])
 }
-
-const EXEC_START: &str = "ExecStart=";
 
 /// As in the README.
 const SERVICE: &str = "\
@@ -265,28 +309,87 @@ WantedBy=default.target
 
 fn write_service(env: &Env, text: &str) -> Result<()> {
     let path = &env.service_file;
-    let written = path
-        .parent()
-        .map_or(Ok(()), std::fs::create_dir_all)
-        .and_then(|()| std::fs::write(path, text));
-    written.with_context(|| format!("could not write {}", path.display()))
+    files::replace(path, text).with_context(|| format!("could not write {}", path.display()))
 }
 
-/// The program the service starts; `None` without a service.
-fn service_dlm(env: &Env) -> Option<String> {
-    let text = std::fs::read_to_string(&env.service_file).ok()?;
-    let command = text.lines().find_map(|l| l.strip_prefix(EXEC_START))?;
-    Some(split_program(command).0.to_string())
+/// What the service file starts.
+#[derive(Debug, PartialEq)]
+enum Service {
+    Missing,
+    /// `dlm`, at this path; `at` is where it stands in the file, with quotes.
+    Starts {
+        dlm: String,
+        at: Range<usize>,
+    },
+    /// Anything else, such as `/usr/bin/env dlm daemon`.
+    ByHand,
 }
 
-/// Splits `"/a b/dlm" daemon` or `/a/dlm daemon` after the program. The
-/// quotes are left out, and the rest keeps its space.
-fn split_program(command: &str) -> (&str, &str) {
-    if let Some(quoted) = command.strip_prefix('"') {
-        quoted.split_once('"').unwrap_or((quoted, ""))
-    } else {
-        let end = command.find(char::is_whitespace).unwrap_or(command.len());
-        command.split_at(end)
+impl Service {
+    fn read(env: &Env) -> Service {
+        let Ok(text) = std::fs::read_to_string(&env.service_file) else {
+            return Service::Missing;
+        };
+        // systemd adds the files in this folder to the service.
+        let mut additions = env.service_file.clone().into_os_string();
+        additions.push(".d");
+        if Path::new(&additions).exists() {
+            return Service::ByHand;
+        }
+        Service::parse(&text)
+    }
+
+    /// Understands exactly one plain `ExecStart` line whose program is `dlm`.
+    fn parse(text: &str) -> Service {
+        let mut commands = Vec::new();
+        let mut start = 0;
+        for line in text.split_inclusive('\n') {
+            if let Some((key, value)) = line.split_once('=')
+                && key.trim() == "ExecStart"
+            {
+                commands.push((start + key.len() + 1, value));
+            }
+            start += line.len();
+        }
+        let [(start, command)] = commands[..] else {
+            return if commands.is_empty() {
+                Service::Missing
+            } else {
+                Service::ByHand
+            };
+        };
+        // `-`, `:`, `+` and `!` before the program only change how it is run.
+        let program = command
+            .trim_start()
+            .trim_start_matches(['-', ':', '+', '!']);
+        let start = start + command.len() - program.len();
+        let (name, length) = match program.strip_prefix('"') {
+            Some(quoted) => match quoted.split_once('"') {
+                Some((name, _)) => (name, name.len() + 2),
+                None => return Service::ByHand,
+            },
+            None => {
+                let end = program.find(char::is_whitespace).unwrap_or(program.len());
+                (&program[..end], end)
+            }
+        };
+        let home = std::env::home_dir().unwrap_or_default();
+        let dlm = match name.strip_prefix("%h/") {
+            Some(rest) => home.join(rest).display().to_string(),
+            None => name.to_string(),
+        };
+        let is_plain = dlm.starts_with('/')
+            && !dlm.contains(['%', '$', '\\'])
+            && !command.trim_end().ends_with('\\')
+            && Path::new(&dlm).file_name() == Some(OsStr::new("dlm"));
+        if is_plain {
+            Service::Starts {
+                dlm,
+                at: start..start + length,
+            }
+        } else {
+            Service::ByHand
+        }
     }
 }
 
@@ -343,7 +446,11 @@ impl Watcher {
     fn check_daemon(&mut self) -> Option<Problem> {
         let since = *self.daemon_since.get_or_insert_with(Instant::now);
         let is_old = match daemon_info(&self.env.state_file).ok()? {
-            Some(info) => info.version != env!("CARGO_PKG_VERSION"),
+            Some(info) => match numbers(&info.version).cmp(&numbers(env!("CARGO_PKG_VERSION"))) {
+                Ordering::Less => true,
+                Ordering::Equal => false,
+                Ordering::Greater => return Some(Problem::NewerDaemon),
+            },
             None => since.elapsed() >= GRACE,
         };
         if !is_old {
@@ -366,19 +473,28 @@ fn waits(item: &DownloadItem) -> bool {
         )
 }
 
+/// `0.10.2` as `[0, 10, 2]`, which compares as versions do.
+fn numbers(version: &str) -> Vec<u64> {
+    version.split('.').map(|n| n.parse().unwrap_or(0)).collect()
+}
+
 fn how_to_replace(env: &Env) -> Fix {
-    let service_dlm = service_dlm(env).filter(|_| systemctl(env, &["is-active", "dlm"]).is_ok());
-    let Some(service_dlm) = service_dlm else {
-        return Fix::StopIt;
-    };
+    if systemctl(env, &["is-active", "dlm"]).is_err() {
+        return match daemon_pid(env) {
+            Some(_) => Fix::Restart,
+            None => Fix::StopIt,
+        };
+    }
     let real = |path: &Path| std::fs::canonicalize(path).ok();
     let ours = env.dlm.as_deref().and_then(real);
-    if ours.is_some() && real(Path::new(&service_dlm)) == ours {
-        Fix::Restart
-    } else {
-        Fix::UseThisDlm {
-            instead_of: service_dlm,
+    match Service::read(env) {
+        Service::Starts { dlm, .. } if ours.is_some() && real(Path::new(&dlm)) == ours => {
+            Fix::Restart
         }
+        Service::Starts { dlm, .. } => Fix::UseThisDlm { instead_of: dlm },
+        Service::ByHand | Service::Missing => Fix::EditService {
+            file: env.service_file.display().to_string(),
+        },
     }
 }
 
@@ -421,6 +537,7 @@ esac"#;
                     config_file: dir.join("config.toml"),
                     service_file: dir.join("dlm.service"),
                     patience: Duration::from_millis(1500),
+                    busy: Arc::default(),
                 },
                 dir,
             };
@@ -532,6 +649,38 @@ esac"#;
     }
 
     #[test]
+    fn a_config_mistake_names_the_file() {
+        let home = Home::new("toml");
+        // What dlm really prints for `segments = = 4`.
+        home.program(
+            "dlm",
+            "cat >&2 <<'END'
+error: invalid config: /x/config.toml: TOML parse error at line 1, column 12
+  |
+1 | segments = = 4
+  |            ^
+extra `=`, expected nothing
+
+END
+exit 1",
+        );
+        let expected = "invalid config: /x/config.toml: TOML parse error at line 1, column 12: \
+                        extra `=`, expected nothing";
+        assert_eq!(start(&home.env), Err(expected.into()));
+    }
+
+    #[test]
+    fn two_starts_at_once_start_one_daemon() {
+        let home = Home::new("twice");
+        std::thread::scope(|scope| {
+            for _ in 0..4 {
+                scope.spawn(|| assert_eq!(start(&home.env), Ok(())));
+            }
+        });
+        assert_eq!(home.pids().len(), 1);
+    }
+
+    #[test]
     fn a_silent_daemon_is_reported_too() {
         let home = Home::new("silent");
         home.program("dlm", "echo $$ >> DIR/pids\nexec sleep 20");
@@ -565,7 +714,30 @@ esac"#;
             "echo \"$*\" >> DIR/systemctl.log\nDIR/dlm > /dev/null 2>&1 &",
         );
         assert_eq!(restart(&home.env), Ok(()));
-        assert_eq!(home.systemctl_log(), "--user restart dlm\n");
+        assert_eq!(
+            home.systemctl_log(),
+            "--user is-active dlm\n--user restart dlm\n"
+        );
+    }
+
+    #[test]
+    fn restart_without_a_service_stops_the_old_daemon() {
+        let home = Home::new("restart-direct");
+        // Not the service.
+        home.program("systemctl", "exit 3");
+        start(&home.env).unwrap();
+        let old = home.pids()[0].clone();
+        let info = DaemonInfo {
+            version: "0.1.0".into(),
+            limit: None,
+            parallel: None,
+            pid: old.parse().ok(),
+        };
+        write_daemon_info(&home.env.state_file, &info).unwrap();
+        assert_eq!(restart(&home.env), Ok(()));
+        assert!(home.is_running());
+        assert_eq!(home.pids().len(), 2);
+        assert!(!Path::new("/proc").join(&old).join("fd/1").exists());
     }
 
     // The service.
@@ -634,6 +806,96 @@ esac"#;
         assert_eq!(home.systemctl_log(), "--user daemon-reload\n");
     }
 
+    /// What the window makes of a service with this file, once it is enabled,
+    /// and what `repair_service` leaves in it.
+    fn judge(name: &str, text: &str) -> (Autostart, std::result::Result<String, String>) {
+        let home = Home::new(name);
+        fs::write(&home.env.service_file, text).unwrap();
+        home.mark("enabled");
+        let autostart = autostart(&home.env);
+        let repaired = repair_service(&home.env)
+            .map(|()| fs::read_to_string(&home.env.service_file).unwrap())
+            .map_err(|e| e.to_string());
+        if repaired.is_err() {
+            let now = fs::read_to_string(&home.env.service_file).unwrap();
+            assert_eq!(now, text, "a refused repair changes nothing");
+        }
+        (autostart, repaired)
+    }
+
+    #[test]
+    fn hand_written_services_are_left_alone() {
+        for (i, line) in [
+            "ExecStart=/usr/bin/env dlm daemon",
+            "ExecStart=/usr/bin/nice -n 10 /x/dlm daemon",
+            "ExecStart=/bin/sh -c 'exec dlm daemon'",
+            "ExecStart=@/x/dlm dlm daemon",
+            "ExecStart=%t/dlm daemon",
+            "ExecStart=$HOME/dlm daemon",
+            "ExecStart=\nExecStart=/x/dlm daemon",
+            "ExecStart=/x/dlm daemon\nExecStart=/y/dlm daemon",
+        ]
+        .into_iter()
+        .enumerate()
+        {
+            let text = format!("[Service]\n{line}\n");
+            let (autostart, repaired) = judge(&format!("hand-{i}"), &text);
+            assert_eq!(autostart, Autostart::On, "{line}: we can't say it's broken");
+            let error = repaired.unwrap_err();
+            assert!(error.contains("dlm.service"), "{line}: {error}");
+        }
+    }
+
+    #[test]
+    fn unusual_but_clear_services_are_repaired() {
+        let home = std::env::home_dir().unwrap();
+        for (i, (before, program, after)) in [
+            ("ExecStart=-", "/x/dlm", " daemon"),
+            ("ExecStart = ", "/x/dlm", " daemon --limit 2M"),
+            ("# ExecStart=/old\nExecStart=", "\"/x y/dlm\"", " daemon"),
+            ("ExecStart=", "%h/no-such-folder/dlm", " daemon"),
+        ]
+        .into_iter()
+        .enumerate()
+        {
+            let name = format!("clear-{i}");
+            let text = format!("[Service]\n{before}{program}{after}\nNice=5\n");
+            let (autostart, repaired) = judge(&name, &text);
+            let missing = program
+                .trim_matches('"')
+                .replace("%h", home.to_str().unwrap());
+            assert_eq!(autostart, Autostart::Broken { dlm: missing }, "{text}");
+            let ours = Home::new(&name).dir.join("dlm");
+            let expected = format!("[Service]\n{before}\"{}\"{after}\nNice=5\n", ours.display());
+            assert_eq!(repaired, Ok(expected));
+        }
+    }
+
+    #[test]
+    fn a_service_with_additions_is_left_alone() {
+        let home = Home::new("drop-in");
+        home.service(Path::new("/x/dlm"));
+        let additions = home.dir.join("dlm.service.d");
+        fs::create_dir_all(&additions).unwrap();
+        fs::write(
+            additions.join("own.conf"),
+            "[Service]\nExecStart=\nExecStart=/y\n",
+        )
+        .unwrap();
+        assert!(repair_service(&home.env).is_err());
+    }
+
+    #[test]
+    fn repair_keeps_a_link_to_the_service() {
+        let home = Home::new("service-link");
+        let real = home.dir.join("real.service");
+        fs::write(&real, "[Service]\nExecStart=/x/dlm daemon\n").unwrap();
+        std::os::unix::fs::symlink(&real, &home.env.service_file).unwrap();
+        repair_service(&home.env).unwrap();
+        assert!(home.env.service_file.is_symlink());
+        assert!(!fs::read_to_string(&real).unwrap().contains("/x/dlm"));
+    }
+
     // The bar.
 
     fn state(status: DownloadStatus, held: bool) -> dlm_core::error::Result<AppState> {
@@ -690,6 +952,7 @@ esac"#;
                 version: version.into(),
                 limit: None,
                 parallel: None,
+                pid: None,
             };
             write_daemon_info(&home.env.state_file, &info).unwrap();
         }
@@ -726,5 +989,22 @@ esac"#;
             with_daemon(&home, None).await,
             old(Fix::UseThisDlm { instead_of })
         );
+        // The service, but written in a way we don't change.
+        let text = "[Service]\nExecStart=/usr/bin/env dlm daemon\n";
+        fs::write(&home.env.service_file, text).unwrap();
+        let file = home.env.service_file.display().to_string();
+        assert_eq!(
+            with_daemon(&home, None).await,
+            old(Fix::EditService { file })
+        );
+    }
+
+    #[tokio::test]
+    async fn a_newer_daemon_means_that_the_window_is_old() {
+        let home = Home::new("bar-newer");
+        for version in ["99.0.0", "0.100.0"] {
+            let problem = with_daemon(&home, Some(version)).await;
+            assert_eq!(problem, Some(Problem::NewerDaemon), "{version}");
+        }
     }
 }

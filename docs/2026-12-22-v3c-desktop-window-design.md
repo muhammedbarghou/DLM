@@ -103,8 +103,9 @@ A bar at the top of the window, and the list stays visible: **[C]**
 | Case | Bar |
 |---|---|
 | Nothing downloads the queue while downloads wait | "Downloads aren't running", the reason if starting failed, and "Start" |
-| The running daemon is older than this window | "An older dlm is running: changed settings and today's total won't work." As the service: "Restart", or, if the service starts another `dlm`, its path and "Use the new dlm", which changes the `ExecStart` line and restarts. Otherwise the advice to stop it or log out |
+| The running daemon is older than this window | "An older dlm is running: changed settings and today's total won't work." As the service: "Restart", or, if the service starts another `dlm`, its path and "Use the new dlm", which changes the `ExecStart` line and restarts. Not the service: "Restart" stops the daemon by the process ID in `daemon.json`; a daemon from before 0.6.0 has none, so the bar gives the command to stop it |
 | `dlm start` or `dlm tui` runs the queue | "Downloads run in a terminal. They stop when it is closed, and changed settings apply after that." |
+| The running daemon is newer than this window | "dlm was updated. Close this window and open it again." No button |
 | `state.json` or the config can't be read | The error, with the file's path |
 
 A failed action (such as removing a download that doesn't stop) shows a short message at the bottom.
@@ -124,7 +125,7 @@ Starting worked only if the daemon holds `dlm.lock` within 3 seconds; `systemctl
 
 **If the queue stops while the window is open**, because `dlm start` ended, the daemon crashed or the user stopped it, the window doesn't start it again by itself: stopping it may have been on purpose. It checks the lock once a second and shows the bar with "Start". Nothing is shown as Downloading then, whatever `state.json` still says. **[C]**
 
-**Start with the computer** (really: when you log in) is on when the service is enabled. Turning it on writes `~/.config/systemd/user/dlm.service`, as in the README, if there isn't one, then `daemon-reload` and `enable`. An existing file isn't changed without asking. If it names a `dlm` that doesn't exist, the setting shows "Points to a missing dlm" with "Repair", which changes only its `ExecStart` line. **[C]** A daemon that is already running keeps running, and the service takes over at the next login. Turning it off is `disable` without stopping: downloads continue until logout.
+**Start with the computer** (really: when you log in) is on when the service is enabled. Turning it on writes `~/.config/systemd/user/dlm.service`, as in the README, if there isn't one, then `daemon-reload` and `enable`. An existing file isn't changed without asking. If it names a `dlm` that doesn't exist, the setting shows "Points to a missing dlm" with "Repair", which changes only the program's name in its `ExecStart` line. A file written in another way than one plain `ExecStart=…/dlm …` is never changed; the window names it instead. **[C]** A daemon that is already running keeps running, and the service takes over at the next login. Turning it off is `disable` without stopping: downloads continue until logout.
 
 **Which `dlm`:** the one in the same folder as `dlm-gui`, else the first in `PATH`. If there is none, the bar says so.
 

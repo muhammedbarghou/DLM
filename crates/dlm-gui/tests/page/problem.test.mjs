@@ -61,12 +61,32 @@ describe("problem", { concurrency: 4 }, () => {
       assert.deepEqual(shown, [["Starting…", true], false]);
     }));
 
+  test("no false alarm between starting and the first good news", () =>
+    withProblem({ kind: "Stopped" }, {}, async (page) => {
+      await page.until(`${calls}.length === 1`);
+      // Started, but the watcher hasn't looked again yet.
+      await page.run(`new Promise((r) => setTimeout(r, 200))`);
+      assert.equal(await page.run(text), "Starting…");
+      await page.send("problem", null);
+      assert.equal(await page.run(isShown), false);
+    }));
+
+  test("a reason from long ago isn't blamed for a new problem", () =>
+    withProblem(null, { start_queue: { error: "bad config" } }, async (page) => {
+      await page.until(`${calls}.length === 1`);
+      await page.run(`(() => { const later = Date.now() + 60_000; Date.now = () => later; })()`);
+      await page.send("problem", { kind: "Stopped" });
+      assert.equal(await page.run(text), "Downloads aren't running.");
+    }));
+
   const cases = [
     [{ kind: "InTerminal" }, /run in a terminal/, null, null],
     [{ kind: "Unreadable", text: "state file problem: <b>x</b>" }, /^state file problem: <b>x<\/b>$/, null, null],
     [{ kind: "OldDaemon", fix: { how: "Restart" } }, /older dlm is running/, "Restart", "restart_daemon"],
     [{ kind: "OldDaemon", fix: { how: "UseThisDlm", instead_of: "/old/dlm" } }, /\/old\/dlm/, "Use the new dlm", "use_this_dlm"],
-    [{ kind: "OldDaemon", fix: { how: "StopIt" } }, /Stop it, or log out/, null, null],
+    [{ kind: "OldDaemon", fix: { how: "StopIt" } }, /pkill -f "dlm daemon"/, null, null],
+    [{ kind: "OldDaemon", fix: { how: "EditService", file: "/x/dlm.service" } }, /change it there: \/x\/dlm\.service/, "Restart", "restart_daemon"],
+    [{ kind: "NewerDaemon" }, /updated.*Close this window and open it again/, null, null],
   ];
   for (const [problem, expected, label, command] of cases) {
     test(`says and does the right thing: ${JSON.stringify(problem)}`, () =>

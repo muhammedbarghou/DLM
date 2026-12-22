@@ -2,7 +2,7 @@
 # Usage: build-deb.sh [DLM]
 # Builds the package with the window, dlm-gui, and the program DLM as
 # /usr/bin/dlm. Without DLM, builds that too. Prints the package's path.
-# Needs libwebkit2gtk-4.1-dev and `cargo install tauri-cli --version "^2"`.
+# Needs libwebkit2gtk-4.1-dev and `cargo install tauri-cli --version 2.13.1`.
 set -euo pipefail
 
 cd "$(dirname "$0")/.."
@@ -31,5 +31,7 @@ for file in usr/bin/dlm usr/bin/dlm-gui usr/share/applications/dlm.desktop \
         exit 1
     }
 done
-dpkg-deb -f "target/deb/$package" Depends | grep -q libwebkit2gtk-4.1-0
+depends="$(dpkg-deb -f "target/deb/$package" Depends)"
+grep -q libwebkit2gtk-4.1-0 <<< "$depends"
+grep -q libc6 <<< "$depends"
 echo "target/deb/$package"

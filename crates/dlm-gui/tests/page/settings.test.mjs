@@ -84,6 +84,20 @@ describe("settings", { concurrency: 4 }, () => {
       assert.deepEqual(await page.run(changes), [["change_setting", { setting: { speed_limit: "12M" } }]]);
     }));
 
+  test("saving one field doesn't disturb typing in the next", () =>
+    inSettings({}, async (page) => {
+      await page.run(`window.fakeDelay = 200`);
+      await type(page, "parallel", "7");
+      await type(page, "segments", "1"); // leaves the first field, which is saved
+      await page.run(`new Promise((r) => setTimeout(r, 600))`); // the answers come
+      await page.type("6");
+      assert.equal(await page.run(`${field("segments")}.value`), "16");
+      await page.press("Enter");
+      await page.until(`${changes}.length === 2`);
+      const sent = (await page.run(changes)).map(([, { setting }]) => setting);
+      assert.deepEqual(sent, [{ parallel_downloads: 7 }, { segments: 16 }]);
+    }));
+
   test("every field sends its own setting", () =>
     inSettings({}, async (page) => {
       const cases = [

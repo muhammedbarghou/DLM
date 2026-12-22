@@ -166,7 +166,7 @@ describe("details", { concurrency: 4 }, () => {
     test(`is easy to read, and nothing is cut off in ${dark ? "dark" : "light"}`, () =>
       onPage([item(1, { name: "a-very-long-name-".repeat(12) + ".iso", folder: "/home/you/" + "deep/".repeat(40) })], async (page) => {
         await open(page, 1);
-        await page.run(`new Promise((r) => setTimeout(r, 400))`); // until it has slid in
+        await page.until(`document.getAnimations().length === 0`); // it has slid in
         assert.deepEqual(await page.run(LOW_CONTRAST), []);
         const box = await page.run(`(() => { const b = document.getElementById("details").getBoundingClientRect(); return [b.left >= 0, b.right <= innerWidth, document.getElementById("details").scrollWidth <= b.width]; })()`);
         assert.deepEqual(box, [true, true, true]);

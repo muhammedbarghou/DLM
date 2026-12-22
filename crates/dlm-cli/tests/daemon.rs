@@ -232,6 +232,7 @@ async fn daemon_says_what_it_runs_with() {
         version: env!("CARGO_PKG_VERSION").into(),
         limit: Some(2 * 1024 * 1024),
         parallel: None,
+        pid: Some(daemon.id()),
     };
     assert_eq!(info, Some(expected));
 

@@ -2,6 +2,7 @@
 
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
+use std::sync::Mutex;
 
 use anyhow::{Context, Result, ensure};
 use dlm_core::config::{Config, Setting};
@@ -133,6 +134,9 @@ pub fn change(config_file: &Path, setting: Setting) -> std::result::Result<(), S
     if let Some(hint) = hint {
         return Err(hint.into());
     }
+    // It reads the file, then writes it: another change must not come between.
+    static ONE_AT_A_TIME: Mutex<()> = Mutex::new(());
+    let _turn = ONE_AT_A_TIME.lock().unwrap_or_else(|e| e.into_inner());
     Config::change(config_file, setting)
         .map(drop)
         .map_err(|e| e.to_string())
@@ -199,6 +203,7 @@ mod tests {
             version: "1".into(),
             limit: Some(5),
             parallel: None,
+            pid: None,
         };
         write_daemon_info(&home.env.state_file, &info).unwrap();
         let settings = read(&home.env).unwrap();
@@ -268,6 +273,22 @@ mod tests {
             assert!(error.contains(hint), "{hint}: {error}");
         }
         assert_eq!(fs::read_to_string(file).unwrap(), saved);
+    }
+
+    #[test]
+    fn changes_at_the_same_time_are_all_kept() {
+        let home = home("race", "");
+        let file = &home.env.config_file;
+        for round in 1..=20 {
+            write_config(&home, "segments = 1\nparallel_downloads = 1\n");
+            std::thread::scope(|scope| {
+                scope.spawn(|| assert_eq!(change(file, Setting::Segments(9)), Ok(())));
+                scope.spawn(|| assert_eq!(change(file, Setting::ParallelDownloads(5)), Ok(())));
+            });
+            let config = Config::load_from(file).unwrap();
+            let both = (config.segments, config.parallel_downloads);
+            assert_eq!(both, (9, 5), "round {round}");
+        }
     }
 
     #[test]

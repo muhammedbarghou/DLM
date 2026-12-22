@@ -14,7 +14,7 @@ A small, fast download manager for Linux, written in Rust. For the terminal, wit
 
 ## Install
 
-**With the window**, on Ubuntu 24.04 or newer (and other systems with `.deb` packages and WebKitGTK 4.1): download `dlm_<version>_amd64.deb` from the [latest release](https://github.com/muhammedbarghou/DLM/releases/latest), then:
+**With the window**, on Ubuntu 24.04 or newer, or Debian 13 or newer: download `dlm_<version>_amd64.deb` from the [latest release](https://github.com/muhammedbarghou/DLM/releases/latest), then:
 
 ```bash
 sudo apt install ./dlm_*_amd64.deb
@@ -194,7 +194,11 @@ If you downloaded the binary instead, delete `~/.local/bin/dlm`. Then open the w
 1. In **Settings**, "Start with the computer" may say that it points to a missing dlm. Press **Repair**.
 2. Under **Browser**, press **Set up**, then Reload on the extension.
 
-After an update, restart the daemon with `systemctl --user restart dlm`. The window reminds you if an older one is still running.
+If you wrote the service file yourself in an unusual way, for example with `/usr/bin/env`, the window doesn't change it. It tells you which file to edit.
+
+#### After an update
+
+Close the window and open it again. If the daemon is still the old one, the bar at the top says so: press **Restart**. Running downloads are saved and continue.
 
 ### Full-screen view
 

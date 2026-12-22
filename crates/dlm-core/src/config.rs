@@ -1,7 +1,6 @@
 //! Load `~/.config/dlm/config.toml`, fill defaults, validate.
 
 use std::collections::BTreeMap;
-use std::io::Write;
 use std::path::{Path, PathBuf};
 
 use serde::{Deserialize, Serialize};
@@ -97,7 +96,7 @@ impl Config {
         let new = replace_value(&old, key, value).map_err(|e| fail(&e))?;
         // Checked before anything is written.
         let config = Self::parse(&new, path)?;
-        write_atomically(path, &new).map_err(|e| fail(&e))?;
+        crate::files::replace(path, &new).map_err(|e| fail(&e))?;
         Ok(config)
     }
 
@@ -196,22 +195,6 @@ fn replace_value(
         (None, None) => {}
     }
     Ok(new)
-}
-
-/// Writes next to `path`, then renames, so a crash can't leave half a file.
-/// Keeps the permissions of an existing file.
-fn write_atomically(path: &Path, text: &str) -> std::io::Result<()> {
-    if let Some(dir) = path.parent() {
-        std::fs::create_dir_all(dir)?;
-    }
-    let tmp = path.with_extension("toml.tmp");
-    let mut file = std::fs::File::create(&tmp)?;
-    if let Ok(old) = std::fs::metadata(path) {
-        file.set_permissions(old.permissions())?;
-    }
-    file.write_all(text.as_bytes())?;
-    file.sync_all()?;
-    std::fs::rename(&tmp, path)
 }
 
 /// `<XDG config dir>/dlm/config.toml`, usually `~/.config/dlm/config.toml`.

@@ -18,6 +18,7 @@ const BARS = {
     text: "Downloads run in a terminal. They stop when it is closed, and changed settings apply after that.",
   }),
   Unreadable: ({ text }) => ({ text }),
+  NewerDaemon: () => ({ text: "dlm was updated. Close this window and open it again." }),
   OldDaemon: ({ fix }) => {
     if (fix.how === "Restart") {
       return { text: withFailure(OLD), button: "Restart", busy: "Restarting…", command: "restart_daemon" };
@@ -30,26 +31,46 @@ const BARS = {
         command: "use_this_dlm",
       };
     }
-    return { text: `${OLD} Stop it, or log out and in again.` };
+    if (fix.how === "EditService") {
+      return {
+        text: withFailure(`${OLD} If a restart doesn't help, its service starts another dlm; change it there: ${fix.file}`),
+        button: "Restart",
+        busy: "Restarting…",
+        command: "restart_daemon",
+      };
+    }
+    return { text: `${OLD} Stop it with: pkill -f "dlm daemon"` };
   },
 };
 
 let problem = null;
 /** Why the last attempt to fix it failed. */
 let failure = "";
+let failedAt = 0;
 /** What is being done right now. */
 let busy = "";
+/** Called when Rust says something else than "Stopped". */
+let onNews = () => {};
 
 const withFailure = (text) => (failure ? `${text} That didn't work: ${failure}` : text);
 
 /** Shows `newProblem`; `null` if all is well. */
 export function show(newProblem) {
-  // Another problem than before: the old reason doesn't belong to it. At the
-  // start there is none yet, and the reason may come first.
-  if (problem && newProblem?.kind !== problem.kind) failure = "";
+  // Another problem than before: the old reason doesn't belong to it. Without
+  // one before, the reason may just have come first.
+  if (problem ? newProblem?.kind !== problem.kind : Date.now() - failedAt > 3000) failure = "";
   problem = newProblem;
+  // "Stopped" may still be from before the start.
+  if (newProblem?.kind !== "Stopped") onNews();
   render();
 }
+
+/** Waits until Rust says that it isn't stopped any more, but not longer than `ms`. */
+const news = (ms) =>
+  new Promise((resolve) => {
+    onNews = resolve;
+    setTimeout(resolve, ms);
+  });
 
 /** Runs `action`, and says `text` meanwhile. */
 export async function fix(text, action) {
@@ -58,8 +79,11 @@ export async function fix(text, action) {
   let reason = "";
   try {
     await action();
+    // Rust looks only once a second whether all is well now.
+    await news(1500);
   } catch (error) {
     reason = String(error);
+    failedAt = Date.now();
   }
   busy = "";
   failure = reason;

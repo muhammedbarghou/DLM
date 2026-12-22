@@ -58,10 +58,13 @@ export function show(newQueue) {
 /** The item with this ID, if it is still there. */
 export const find = (id) => queue.items.find((item) => item.id === id);
 
-/** Whether everything unfinished is paused, and there is something. */
+/** Whether a download is over, one way or the other. */
+const isOver = ({ shown }) => shown === "Completed" || shown === "Failed";
+
+/** Whether everything that isn't over is paused, and there is something. */
 export function areAllPaused() {
-  const unfinished = queue.items.filter((item) => item.shown !== "Completed");
-  return unfinished.length > 0 && unfinished.every(({ shown }) => shown === "Paused" || shown === "Pausing");
+  const open = queue.items.filter((item) => !isOver(item));
+  return open.length > 0 && open.every(({ shown }) => shown === "Paused" || shown === "Pausing");
 }
 
 /** Shows the list, with only what fits `newFilter`. */
@@ -119,7 +122,7 @@ function renderTop() {
   const allPaused = areAllPaused();
   setText($("toggle-all").querySelector("span"), allPaused ? "Resume all" : "Pause all");
   setIcon($("toggle-all").querySelector("use"), allPaused ? "play" : "pause");
-  $("toggle-all").disabled = queue.items.every(isDone);
+  $("toggle-all").disabled = queue.items.every(isOver);
   $("clear").disabled = !queue.items.some(isDone);
 }
 
@@ -223,8 +226,7 @@ export function look(item) {
 export const speedOf = (id) => speeds.get(id)?.perSecond() ?? null;
 
 function renderRow(row, item) {
-  const isOver = item.shown === "Completed" || item.shown === "Failed";
-  const hasBar = Boolean(item.size) && !isOver;
+  const hasBar = Boolean(item.size) && !isOver(item);
   const { group, label: status, icon: kind, percent } = look(item);
 
   row.element.className = `row ${group}`;

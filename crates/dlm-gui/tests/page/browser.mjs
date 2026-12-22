@@ -60,7 +60,7 @@ export async function startBrowser() {
   });
   const portFile = path.join(profile, "DevToolsActivePort");
   for (let i = 0; !existsSync(portFile) || !readFileSync(portFile, "utf8").includes("\n"); i += 1) {
-    if (i > 200) throw new Error(`${program} did not start`);
+    if (i > 600) throw new Error(`${program} did not start`);
     await sleep(50);
   }
   const [port, address] = readFileSync(portFile, "utf8").trim().split("\n");
@@ -110,6 +110,8 @@ async function openPage(send, listeners, origin, { width = 1240, height = 760, d
     if (method === "Network.requestWillBeSent" && !params.request.url.startsWith(origin)) problems.push(params.request.url);
   });
   for (const domain of ["Runtime", "Log", "Page", "Network"]) await to(`${domain}.enable`);
+  // Several pages are open at once; each must behave as if it had the keyboard.
+  await to("Emulation.setFocusEmulationEnabled", { enabled: true });
   await to("Emulation.setDeviceMetricsOverride", { width, height, deviceScaleFactor: 1, mobile: false });
   await to("Emulation.setEmulatedMedia", { features: [{ name: "prefers-color-scheme", value: dark ? "dark" : "light" }] });
   await to("Page.addScriptToEvaluateOnNewDocument", { source: `window.fakeReplies = ${JSON.stringify(replies)}` });

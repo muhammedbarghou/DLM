@@ -6,6 +6,8 @@ const calls = [];
 
 export async function call(command, args = {}) {
   calls.push([command, args]);
+  // As slow as the test wants Rust to be.
+  if (window.fakeDelay) await new Promise((resolve) => setTimeout(resolve, window.fakeDelay));
   const reply = window.fakeReplies?.[command];
   if (reply?.error !== undefined) throw reply.error;
   return structuredClone(reply ?? null);

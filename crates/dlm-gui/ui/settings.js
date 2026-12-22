@@ -2,7 +2,7 @@
 
 import { call, chooseFolder } from "./backend.js";
 import * as list from "./list.js";
-import { setText } from "./page.js";
+import { setText, wholeNumber } from "./page.js";
 
 const page = document.getElementById("settings-page");
 const $ = (selector) => page.querySelector(selector);
@@ -17,14 +17,11 @@ let saved = null;
 const limitText = (limit) => limit.match(/^(\d+)M$/i)?.[1] ?? limit;
 const limitFrom = (text) => (/^\d+$/.test(text.trim()) ? `${text.trim()}M` : text.trim().toUpperCase());
 
-/** A number for Rust. What isn't one becomes 0, which Rust refuses. */
-const numberFrom = (text) => (/^\d+$/.test(text.trim()) ? Math.min(Number(text), 255) : 0);
-
 /** The fields with text: how to show the setting, and what to save. */
 const FIELDS = {
   folder: { show: () => saved.folder, setting: (text) => ({ download_dir: text.trim() }) },
-  parallel: { show: () => String(saved.parallel), setting: (text) => ({ parallel_downloads: numberFrom(text) }) },
-  segments: { show: () => String(saved.segments), setting: (text) => ({ segments: numberFrom(text) }) },
+  parallel: { show: () => String(saved.parallel), setting: () => ({ parallel_downloads: wholeNumber(field("parallel")) ?? 0 }) },
+  segments: { show: () => String(saved.segments), setting: () => ({ segments: wholeNumber(field("segments")) ?? 0 }) },
   limit: {
     // Without a limit, the number waits here for the switch.
     show: () => (saved.limit === null ? field("limit").value || "5" : limitText(saved.limit)),
@@ -65,8 +62,20 @@ async function refresh() {
   render();
 }
 
+/** What each field showed last, and what was last sent from it. */
+const shown = {};
+const sent = {};
+
+/** Whether somebody is changing the field right now: hands off. */
+function isTyping(name) {
+  const { value } = field(name);
+  return document.activeElement === field(name) && value !== shown[name] && value !== sent[name];
+}
+
 function render() {
-  for (const [name, { show }] of Object.entries(FIELDS)) field(name).value = show();
+  for (const [name, { show }] of Object.entries(FIELDS)) {
+    if (!isTyping(name)) field(name).value = shown[name] = show();
+  }
   field("limited").checked = saved.limit !== null;
   field("limit").disabled = field("limited").disabled = saved.fixed_limit;
   field("parallel").disabled = saved.fixed_parallel;
@@ -105,6 +114,7 @@ export function start() {
     // "change" comes once, when editing ends: on Enter or on leaving.
     field(name).addEventListener("change", () => {
       if (name === "limit" && saved.limit === null) return;
+      sent[name] = field(name).value;
       save(name, setting(field(name).value));
     });
   }
