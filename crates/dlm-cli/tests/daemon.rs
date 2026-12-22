@@ -200,3 +200,24 @@ async fn start_with_only_paused_items() {
     assert_eq!(output.status.code(), Some(0));
     assert!(text(&output.stdout).contains("dlm resume"), "{output:?}");
 }
+
+#[tokio::test(flavor = "multi_thread")]
+async fn daemon_follows_the_config_file() {
+    let (server, home) = (file_server().await, Home::new("live"));
+    let config = home.0.join("config/dlm/config.toml");
+    std::fs::create_dir_all(config.parent().unwrap()).unwrap();
+    std::fs::write(&config, "speed_limit = \"50K\"\n").unwrap();
+    let daemon = home.daemon(&[]).await;
+    home.add(&format!("{}/f.bin", server.uri()));
+    home.wait_until_partly_done().await;
+
+    std::fs::write(&config, "").unwrap();
+    let start = std::time::Instant::now();
+    home.wait_for(DownloadStatus::Completed).await;
+    // At the old limit, it would take about 6 s more.
+    assert!(start.elapsed() < Duration::from_secs(4));
+    home.assert_file_complete();
+    let output = daemon.output();
+    assert!(output.contains("settings changed"), "{output}");
+    assert!(!output.contains("50K"), "{output}");
+}

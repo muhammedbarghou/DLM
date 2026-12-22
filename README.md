@@ -124,7 +124,7 @@ systemctl --user enable --now dlm
 - **Watch:** `dlm start` shows its downloads live. Ctrl+C closes only the view. `dlm tui` works too, and quitting it leaves the downloads running.
 - **Network problems:** if the connection is down or the server is busy, it tries again every minute. Other errors, like a wrong address, wait for `dlm resume`.
 - **Restarts:** when it starts, it continues interrupted downloads and tries failed ones again. Downloads you paused stay paused.
-- **Settings:** it reads the config file when it starts. After a change, run `systemctl --user restart dlm`.
+- **Settings:** a change in the config file works within about a second, also for the speed of running downloads. If the file has a mistake, the previous settings stay. `--limit` and `--parallel` win over the file. A changed `download_dir` is only for downloads you add afterwards.
 - **Log:** `journalctl --user -u dlm`. It names downloads by ID only, never by URL.
 - **Logging out** stops it, unless you run `loginctl enable-linger` once.
 - **To remove it:** `systemctl --user disable --now dlm`, then delete the `dlm.service` file.

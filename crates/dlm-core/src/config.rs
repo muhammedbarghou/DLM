@@ -56,8 +56,13 @@ impl Config {
             Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(Config::default()),
             Err(e) => return Err(Error::Config(format!("{}: {e}", path.display()))),
         };
+        Self::parse(&text, path)
+    }
+
+    /// The settings in `text`, the contents of the config file at `path`.
+    pub(crate) fn parse(text: &str, path: &Path) -> Result<Config> {
         let mut config: Config =
-            toml::from_str(&text).map_err(|e| Error::Config(format!("{}: {e}", path.display())))?;
+            toml::from_str(text).map_err(|e| Error::Config(format!("{}: {e}", path.display())))?;
         if let Ok(rest) = config.download_dir.strip_prefix("~")
             && let Some(dirs) = directories::BaseDirs::new()
         {

@@ -35,6 +35,7 @@ pub async fn run(args: StartArgs) -> Result<ExitCode> {
         // One limiter for the whole run: the limit is the total speed.
         limiter: RateLimiter::new(args.limit.or(config.speed_limit_bytes())),
         keep_running: None,
+        live: None,
     };
     let (events, rx) = mpsc::unbounded_channel();
     let bars = ui::show_queue_progress(rx);

@@ -51,7 +51,7 @@ pub async fn take_queue_lock(state_file: &Path, kind: LockKind) -> Result<File> 
 pub fn reject_overrides(limit: Option<u64>, parallel: Option<u8>) -> Result<()> {
     ensure!(
         limit.is_none() && parallel.is_none(),
-        "the daemon is running: set speed_limit or parallel_downloads in the config file and restart it"
+        "the daemon is running: set speed_limit or parallel_downloads in the config file instead"
     );
     Ok(())
 }

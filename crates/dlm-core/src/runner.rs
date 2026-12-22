@@ -14,10 +14,12 @@ use crate::config::Config;
 use crate::downloader::{Outcome, cancelled, download};
 use crate::error::{Error, Result};
 use crate::limit::RateLimiter;
+use crate::probe::build_client;
 use crate::progress::{ItemResult, QueueEvent};
 use crate::state::{AppState, DownloadItem, DownloadStatus};
 
-/// How often a run rereads the queue for new items and for `dlm pause`.
+/// How often a run rereads the queue for new items and for `dlm pause`, and
+/// the config file if it follows one.
 const RECHECK: Duration = Duration::from_secs(1);
 
 /// How long a run that should keep running puts up with a state file it
@@ -32,6 +34,17 @@ pub struct RunOptions {
     /// `None`: return once the queue is done. `Some(delay)`: never do, wait
     /// for new items, and try items with a temporary error again after `delay`.
     pub keep_running: Option<Duration>,
+    /// `None`: the settings stay as they are for the whole run.
+    pub live: Option<LiveConfig>,
+}
+
+/// A config file to follow while the queue runs.
+pub struct LiveConfig {
+    pub path: PathBuf,
+    /// The speed limit was given on the command line, which wins.
+    pub fixed_limit: bool,
+    /// Like `fixed_limit`, for the number of downloads at once.
+    pub fixed_parallel: bool,
 }
 
 /// What happened in one run of the queue.
@@ -77,6 +90,7 @@ pub async fn run_queue(
         unsaved: Vec::new(),
         failed: HashSet::new(),
         completed: 0,
+        last_config: None,
     };
     let mut paused = false;
     let mut failing_since: Option<Instant> = None;
@@ -154,12 +168,64 @@ struct Run {
     /// Items whose latest try failed.
     failed: HashSet<u32>,
     completed: usize,
+    /// What reading the config file gave last time.
+    last_config: Option<ConfigText>,
 }
 
+/// The config file's text; `None` if there is no file.
+type ConfigText = std::result::Result<Option<String>, std::io::ErrorKind>;
+
 impl Run {
-    /// Brings the run up to date with the state file: stops items the user
-    /// holds, then starts waiting ones while a slot is free.
+    /// Takes over the config file's settings if it changed since last time.
+    fn follow_config(&mut self) {
+        let Some(live) = &self.options.live else {
+            return;
+        };
+        let text = match std::fs::read_to_string(&live.path) {
+            Ok(text) => Ok(Some(text)),
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(None),
+            Err(e) => Err(e.kind()),
+        };
+        if self.last_config.as_ref() == Some(&text) {
+            return;
+        }
+        let config = match &text {
+            Ok(Some(text)) => Config::parse(text, &live.path),
+            Ok(None) => Ok(Config::default()),
+            Err(kind) => Err(std::io::Error::from(*kind).into()),
+        };
+        self.last_config = Some(text);
+        let applied = match config {
+            Ok(config) if config == self.config => return,
+            Ok(config) => self.use_config(config).is_ok(),
+            Err(_) => false,
+        };
+        let _ = self.events.send(QueueEvent::Settings { applied });
+    }
+
+    /// Items that already run keep their settings, except the speed limit.
+    fn use_config(&mut self, config: Config) -> Result<()> {
+        if config.timeout_secs != self.config.timeout_secs
+            || config.user_agent != self.config.user_agent
+        {
+            self.client = build_client(&config)?;
+        }
+        let fixed =
+            |is_fixed: fn(&LiveConfig) -> bool| self.options.live.as_ref().is_some_and(is_fixed);
+        if !fixed(|live| live.fixed_limit) {
+            self.options.limiter.set_rate(config.speed_limit_bytes());
+        }
+        if !fixed(|live| live.fixed_parallel) {
+            self.options.parallel = config.parallel_downloads;
+        }
+        self.config = config;
+        Ok(())
+    }
+
+    /// Brings the run up to date with the config and the state file: stops
+    /// items the user holds, then starts waiting ones while a slot is free.
     fn refresh(&mut self) -> Result<()> {
+        self.follow_config();
         let saved = self.save_unsaved();
         if self.options.keep_running.is_some() {
             saved?;
