@@ -19,6 +19,7 @@ const MAX_TEXT: usize = 200;
 #[derive(Debug, PartialEq, Deserialize)]
 #[serde(tag = "type", rename_all = "snake_case")]
 pub enum Request {
+    Download(Offer),
     Watch,
     Pause { id: u32 },
     Resume { id: u32 },
@@ -29,13 +30,44 @@ pub enum Request {
     ShowFolder { id: u32 },
 }
 
+/// A download the browser is about to do itself.
+#[derive(Debug, PartialEq, Deserialize)]
+pub struct Offer {
+    /// The clicked address, then the one it redirected to, if different.
+    pub candidates: Vec<Candidate>,
+    pub file_name: Option<String>,
+    pub size: Option<u64>,
+    pub mime: Option<String>,
+    pub referrer: Option<String>,
+    pub user_agent: Option<String>,
+}
+
+#[derive(Debug, PartialEq, Deserialize)]
+pub struct Candidate {
+    pub url: String,
+    /// The browser's cookies for `url`, each `name=value`.
+    pub cookies: Vec<String>,
+}
+
 /// What dlm answers.
 #[derive(Debug, PartialEq, Serialize)]
 #[serde(tag = "type", rename_all = "snake_case")]
 pub enum Reply {
-    List { items: Vec<ItemView> },
+    /// dlm downloads it: the browser should cancel its own copy.
+    Taken {
+        id: u32,
+    },
+    /// The browser should download it itself.
+    Refused {
+        reason: String,
+    },
+    List {
+        items: Vec<ItemView>,
+    },
     Ok,
-    Error { message: String },
+    Error {
+        message: String,
+    },
 }
 
 /// What the panel may know about a download: no address, headers or cookies.

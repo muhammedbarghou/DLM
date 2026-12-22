@@ -4,6 +4,7 @@
 //! Nothing else may be written to stdout: it would break the connection.
 
 mod messages;
+mod take;
 
 use std::path::Path;
 use std::process::{Command, ExitCode, Stdio};
@@ -11,7 +12,7 @@ use std::time::Duration;
 
 use anyhow::{Context, Result, ensure};
 use dlm_core::error::Error;
-use dlm_core::state::{AppState, DownloadStatus};
+use dlm_core::state::{AppState, DownloadItem, DownloadStatus};
 use tokio::sync::mpsc::{self, UnboundedReceiver};
 use tokio::time::{Instant, sleep};
 
@@ -48,6 +49,7 @@ pub async fn run() -> Result<ExitCode> {
     let path = state_file()?;
     let result = match request {
         Ok(Request::Watch) => watch(&path, requests).await,
+        Ok(Request::Download(offer)) => take::download(&path, offer, requests).await,
         Ok(request) => act(&path, request).await.and_then(|()| send(&Reply::Ok)),
         Err(e) => Err(e),
     };
@@ -101,27 +103,35 @@ async fn watch(state_file: &Path, mut requests: Requests) -> Result<()> {
 /// Carries out a request that changes something.
 async fn act(state_file: &Path, request: Request) -> Result<()> {
     match request {
-        Request::Watch => {} // `run` handles it: it has no single answer
+        // `run` handles these: they have no single answer.
+        Request::Watch | Request::Download(_) => {}
         Request::Pause { id } => drop(pause::pause(state_file, Some(id))?),
         Request::Resume { id } => drop(resume::resume(state_file, Some(id))?),
         Request::PauseAll => drop(pause::pause(state_file, None)?),
         Request::ResumeAll => drop(resume::resume(state_file, None)?),
         Request::Clear => drop(clear::clear(state_file)?),
-        Request::Remove { id } => stop_and_remove(state_file, id).await?,
+        Request::Remove { id } => {
+            // The partial file goes too, but never a finished one.
+            stop_and_remove(state_file, id, |i| i.status != DownloadStatus::Completed).await?;
+        }
         Request::ShowFolder { id } => show_folder(state_file, id)?,
     }
     Ok(())
 }
 
 /// Takes item `id` out of the queue, stopping it first if it is downloading.
-/// Deletes its partial file, but never a finished one.
-async fn stop_and_remove(state_file: &Path, id: u32) -> Result<()> {
+/// Deletes its partial or finished file if `delete` says so.
+async fn stop_and_remove(
+    state_file: &Path,
+    id: u32,
+    delete: impl Fn(&DownloadItem) -> bool,
+) -> Result<()> {
     // Held, the queue can't start it meanwhile. An error means it is already
     // completed or gone, which `remove` below handles.
     let _ = pause::pause(state_file, Some(id));
     let deadline = Instant::now() + STOP_TIMEOUT;
     loop {
-        match remove::remove(state_file, id, |i| i.status != DownloadStatus::Completed) {
+        match remove::remove(state_file, id, &delete) {
             Err(Error::Busy(_)) if Instant::now() < deadline => {
                 sleep(Duration::from_millis(100)).await;
             }

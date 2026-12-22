@@ -38,7 +38,7 @@ The project has two equal goals: a tool Muhammed uses daily, and learning Rust (
 | Release T1 | The two crate descriptions (defaults chosen) |
 | v3a T1 | `hold` and `release` (Claude writes it, by choice) |
 | v3a T4 | `changes` (Claude writes it, by choice) |
-| v3b T3 | `same_file` and its test (ask first) |
+| v3b T3 | `same_file` and its test (Claude writes it, by choice) |
 | Release T2 | `scripts/check-release-tag.sh` (Claude writes it, by choice) |
 
 ## Code rules
