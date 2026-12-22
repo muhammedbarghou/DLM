@@ -602,20 +602,22 @@ dependencies = [
 
 [[package]]
 name = "dlm-cli"
-version = "0.4.0"
+version = "0.5.0"
 dependencies = [
  "anyhow",
  "clap",
  "dlm-core",
  "indicatif",
  "ratatui",
+ "serde",
+ "serde_json",
  "tokio",
  "wiremock",
 ]
 
 [[package]]
 name = "dlm-core"
-version = "0.4.0"
+version = "0.5.0"
 dependencies = [
  "directories",
  "fs4",

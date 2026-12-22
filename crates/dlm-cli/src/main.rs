@@ -1,3 +1,4 @@
+mod browser;
 mod commands;
 mod tui;
 mod ui;
@@ -51,11 +52,24 @@ enum Command {
     Get(GetArgs),
     /// Open the full-screen queue view
     Tui(StartArgs),
+    /// Connect dlm to your browser, so clicked downloads go to dlm
+    Browser {
+        #[command(subcommand)]
+        action: BrowserAction,
+    },
     /// Show configuration information
     Config {
         #[command(subcommand)]
         action: ConfigAction,
     },
+}
+
+#[derive(Subcommand)]
+enum BrowserAction {
+    /// Set up Brave, Chrome and Chromium, and write the extension to load there
+    Install,
+    /// Undo `dlm browser install`
+    Remove,
 }
 
 #[derive(Subcommand)]
@@ -112,8 +126,20 @@ struct StartArgs {
 
 #[tokio::main]
 async fn main() -> ExitCode {
-    let cli = Cli::parse();
-    let result = match cli.command {
+    let first_arg = std::env::args_os().nth(1);
+    let result = if browser::started_by_browser(first_arg.as_deref().and_then(|a| a.to_str())) {
+        browser::run().await
+    } else {
+        run_command(Cli::parse().command).await
+    };
+    result.unwrap_or_else(|e| {
+        eprintln!("error: {e:#}");
+        ExitCode::FAILURE
+    })
+}
+
+async fn run_command(command: Command) -> anyhow::Result<ExitCode> {
+    match command {
         Command::Get(args) => commands::get::run(args).await,
         Command::Add(args) => commands::add::run(args),
         Command::List => commands::list::run(),
@@ -124,14 +150,14 @@ async fn main() -> ExitCode {
         Command::Remove { id, delete_file } => commands::remove::run(id, delete_file),
         Command::Clear => commands::clear::run(),
         Command::Tui(args) => tui::run(args.limit, args.parallel).await,
+        Command::Browser { action } => match action {
+            BrowserAction::Install => browser::install::run_install(),
+            BrowserAction::Remove => browser::install::run_remove(),
+        },
         Command::Config {
             action: ConfigAction::Path,
         } => commands::config::path(),
-    };
-    result.unwrap_or_else(|e| {
-        eprintln!("error: {e:#}");
-        ExitCode::FAILURE
-    })
+    }
 }
 
 #[cfg(test)]
@@ -275,6 +301,23 @@ mod tests {
         assert!(matches!(
             parse(&["dlm", "resume"]),
             Command::Resume { id: None }
+        ));
+    }
+
+    #[test]
+    fn parses_browser_install_and_remove() {
+        let parse = |args: &[&str]| Cli::try_parse_from(args).unwrap().command;
+        assert!(matches!(
+            parse(&["dlm", "browser", "install"]),
+            Command::Browser {
+                action: BrowserAction::Install
+            }
+        ));
+        assert!(matches!(
+            parse(&["dlm", "browser", "remove"]),
+            Command::Browser {
+                action: BrowserAction::Remove
+            }
         ));
     }
 

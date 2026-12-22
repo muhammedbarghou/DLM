@@ -2,9 +2,10 @@ use std::path::PathBuf;
 
 use dlm_core::config::Config;
 use dlm_core::downloader::{Outcome, download};
+use dlm_core::error::Error;
 use dlm_core::limit::RateLimiter;
-use dlm_core::probe::build_client;
-use dlm_core::state::DownloadItem;
+use dlm_core::probe::{Expected, build_client};
+use dlm_core::state::{DownloadItem, DownloadStatus, Segment};
 use tokio::sync::{mpsc, watch};
 use wiremock::matchers::header;
 use wiremock::{Mock, MockServer, Request, Respond, ResponseTemplate};
@@ -45,6 +46,10 @@ fn temp_dir(name: &str) -> PathBuf {
 }
 
 async fn run(item: &mut DownloadItem) -> Outcome {
+    try_run(item).await.unwrap()
+}
+
+async fn try_run(item: &mut DownloadItem) -> dlm_core::error::Result<Outcome> {
     let config = Config {
         segments: 4,
         min_segment_size: 1024,
@@ -63,7 +68,103 @@ async fn run(item: &mut DownloadItem) -> Outcome {
         &mut |_| Ok(()),
     )
     .await
-    .unwrap()
+}
+
+/// An item with one header and one cookie, both secret.
+fn item_with_secrets(server: &MockServer, name: &str) -> DownloadItem {
+    let url = format!("{}/f.bin", server.uri());
+    let mut item = DownloadItem::new(1, url, None, temp_dir(name));
+    item.headers = vec![("X-Token".into(), "abc".into())];
+    item.cookies = vec!["sid=secret".into()];
+    item
+}
+
+#[tokio::test]
+async fn secrets_are_deleted_on_completion() {
+    let server = MockServer::start().await;
+    // Without both secrets the server answers 404, so completing proves they were sent.
+    Mock::given(header("x-token", "abc"))
+        .and(header("cookie", "sid=secret"))
+        .respond_with(Ranges)
+        .mount(&server)
+        .await;
+    let mut item = item_with_secrets(&server, "forget");
+
+    run(&mut item).await;
+    assert!(item.headers.is_empty(), "{:?}", item.headers);
+    assert!(item.cookies.is_empty(), "{:?}", item.cookies);
+}
+
+#[tokio::test]
+async fn secrets_are_kept_on_failure() {
+    let server = MockServer::start().await; // answers 404 to everything
+    let mut item = item_with_secrets(&server, "keep");
+
+    assert!(try_run(&mut item).await.is_err());
+    assert_eq!(item.headers.len(), 1);
+    assert_eq!(item.cookies, ["sid=secret"]);
+}
+
+/// What a browser saw that got `data()`.
+fn expected() -> Option<Expected> {
+    Some(Expected {
+        size: Some(SIZE as u64),
+        content_type: Some("application/octet-stream".into()),
+    })
+}
+
+#[tokio::test]
+async fn expired_login_keeps_the_partial_file() {
+    let server = MockServer::start().await;
+    Mock::given(wiremock::matchers::any())
+        .respond_with(ResponseTemplate::new(200).set_body_raw("please log in", "text/html"))
+        .mount(&server)
+        .await;
+    // Paused halfway while the login still worked.
+    let mut item = item_with_secrets(&server, "expired");
+    item.expected = expected();
+    item.file_name = Some("f.bin".into());
+    item.total_size = Some(SIZE as u64);
+    item.segments = vec![Segment {
+        index: 0,
+        start: 0,
+        end: SIZE as u64 - 1,
+        downloaded: 4096,
+    }];
+    let part = item.part_path().unwrap();
+    std::fs::write(&part, &data()[..4096]).unwrap();
+
+    let error = try_run(&mut item).await.unwrap_err();
+    assert!(matches!(error, Error::DifferentFile), "{error}");
+    assert!(!error.is_temporary());
+    assert_eq!(item.status, DownloadStatus::Failed);
+    assert_eq!(item.downloaded(), 4096);
+    assert_eq!(item.cookies, ["sid=secret"]);
+    assert!(std::fs::read(&part).unwrap() == data()[..4096]);
+    assert!(!item.file_path().unwrap().exists());
+}
+
+#[tokio::test]
+async fn wrong_length_is_noticed_at_the_end() {
+    // Answers without saying how long the file is.
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let addr = listener.local_addr().unwrap();
+    tokio::spawn(async move {
+        use tokio::io::{AsyncReadExt, AsyncWriteExt};
+        while let Ok((mut socket, _)) = listener.accept().await {
+            let _ = socket.read(&mut [0; 4096]).await;
+            let answer = "HTTP/1.1 200 OK\r\nconnection: close\r\n\r\nsomething else";
+            let _ = socket.write_all(answer.as_bytes()).await;
+        }
+    });
+    let dir = temp_dir("wrong-length");
+    let mut item = DownloadItem::new(1, format!("http://{addr}/f.bin"), None, dir.clone());
+    item.expected = expected();
+
+    let error = try_run(&mut item).await.unwrap_err();
+    assert!(matches!(error, Error::DifferentFile), "{error}");
+    assert_eq!(item.bytes_done(), 0, "nothing to continue from");
+    assert_eq!(std::fs::read_dir(&dir).unwrap().count(), 0);
 }
 
 #[tokio::test]

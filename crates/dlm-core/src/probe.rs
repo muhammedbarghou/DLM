@@ -3,9 +3,11 @@
 use std::time::Duration;
 
 use reqwest::header::{
-    ACCEPT_RANGES, CONTENT_DISPOSITION, CONTENT_LENGTH, ETAG, HeaderMap, LAST_MODIFIED,
+    ACCEPT_RANGES, CONTENT_DISPOSITION, CONTENT_LENGTH, CONTENT_TYPE, ETAG, HeaderMap,
+    LAST_MODIFIED,
 };
 use reqwest::{Client, Response};
+use serde::{Deserialize, Serialize};
 use url::Url;
 
 use crate::config::Config;
@@ -20,6 +22,30 @@ pub struct RemoteInfo {
     pub last_modified: Option<String>,
     /// From `Content-Disposition`, already sanitized.
     pub file_name: Option<String>,
+    /// Like `text/html`: lower case, without parameters such as `charset`.
+    pub content_type: Option<String>,
+}
+
+/// The file as the browser saw it, for a download taken over from there.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct Expected {
+    pub size: Option<u64>,
+    pub content_type: Option<String>,
+}
+
+impl Expected {
+    /// Whether the server gives dlm the same file. A login or error page must
+    /// not be saved as the file, so in doubt the answer is no.
+    pub fn matches(&self, remote: &RemoteInfo) -> bool {
+        if let (Some(ours), Some(theirs)) = (self.size, remote.total_size) {
+            return ours == theirs;
+        }
+        match (&self.content_type, &remote.content_type) {
+            (Some(ours), Some(theirs)) => ours.eq_ignore_ascii_case(theirs),
+            (None, Some(theirs)) => theirs != "text/html",
+            _ => true,
+        }
+    }
 }
 
 /// HTTP client with dlm's user agent and timeouts. reqwest follows at most
@@ -74,6 +100,9 @@ fn remote_info(headers: &HeaderMap) -> RemoteInfo {
         etag: text(ETAG),
         last_modified: text(LAST_MODIFIED),
         file_name: text(CONTENT_DISPOSITION).and_then(|v| file_name_from_content_disposition(&v)),
+        content_type: text(CONTENT_TYPE)
+            .and_then(|v| Some(v.split(';').next()?.trim().to_ascii_lowercase()))
+            .filter(|v| !v.is_empty()),
     }
 }
 
@@ -151,6 +180,52 @@ fn percent_decode(s: &str) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn same_file_rules() {
+        const PDF: Option<&str> = Some("application/pdf");
+        const HTML: Option<&str> = Some("text/html");
+        const JSON: Option<&str> = Some("application/json");
+        // The browser's size and type, the server's size and type, the answer.
+        let cases = [
+            // Both sizes known: only they count.
+            (Some(9), PDF, Some(9), PDF, true),
+            (Some(9), PDF, Some(9), JSON, true),
+            (Some(9), PDF, Some(8), PDF, false),
+            // A size missing: the types must match.
+            (None, PDF, Some(9), PDF, true),
+            (Some(9), PDF, None, PDF, true),
+            (None, Some("Application/PDF"), None, PDF, true),
+            (None, HTML, None, HTML, true),
+            (None, PDF, Some(9), HTML, false),
+            // A form download: dlm's plain request gets an error instead.
+            (None, PDF, Some(9), JSON, false),
+            // A type missing: only a web page is suspicious.
+            (None, None, None, HTML, false),
+            (None, None, None, PDF, true),
+            (None, PDF, None, None, true),
+            (None, None, None, None, true),
+        ];
+        for (size, mime, total_size, content_type, expected) in cases {
+            let remote = RemoteInfo {
+                total_size,
+                supports_ranges: false,
+                etag: None,
+                last_modified: None,
+                file_name: None,
+                content_type: content_type.map(String::from),
+            };
+            let expected_file = Expected {
+                size,
+                content_type: mime.map(String::from),
+            };
+            assert_eq!(
+                expected_file.matches(&remote),
+                expected,
+                "browser {size:?} {mime:?}, server {total_size:?} {content_type:?}"
+            );
+        }
+    }
 
     #[test]
     fn validate_url_accepts_http_and_https() {

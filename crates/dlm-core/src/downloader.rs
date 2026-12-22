@@ -206,6 +206,12 @@ async fn run(
         }
     };
 
+    // Every time, not only at the click: a login can expire while the item
+    // waits. Before anything is written, so the partial file survives.
+    if item.expected.as_ref().is_some_and(|e| !e.matches(&info)) {
+        return Err(Error::DifferentFile);
+    }
+
     let name = item
         .file_name
         .clone()
@@ -344,6 +350,12 @@ async fn run(
             "the server closed the connection before the file was complete",
         )));
     }
+    // The server may not have said how long the file is.
+    let expected_size = item.expected.as_ref().and_then(|e| e.size);
+    if expected_size.is_some_and(|size| size != total) {
+        forget_part(item, &part).await?;
+        return Err(Error::DifferentFile);
+    }
     if let Some(expected) = item.sha256.clone() {
         let _ = events.send(ProgressEvent::Verifying);
         // Saved first, so viewers in other processes see what it is doing.
@@ -353,9 +365,7 @@ async fn run(
         if actual != expected {
             // The bytes are wrong somewhere: keeping them would only resume
             // into the same bad file, so the next run starts from zero.
-            tokio::fs::remove_file(&part).await?;
-            item.segments.clear();
-            item.received = 0;
+            forget_part(item, &part).await?;
             return Err(Error::ChecksumMismatch { expected, actual });
         }
     }
@@ -370,8 +380,19 @@ async fn run(
         .and_then(|n| n.to_str())
         .map(str::to_string);
     item.status = DownloadStatus::Completed;
+    // Often secrets, and only needed to continue a download.
+    item.headers.clear();
+    item.cookies.clear();
     let _ = events.send(ProgressEvent::Progress { downloaded: total });
     Ok(Outcome::Completed(target))
+}
+
+/// Deletes the partial file, so the next try starts from zero.
+async fn forget_part(item: &mut DownloadItem, part: &Path) -> Result<()> {
+    tokio::fs::remove_file(part).await?;
+    item.segments.clear();
+    item.received = 0;
+    Ok(())
 }
 
 /// Finishes once `cancel` becomes true. If its sender is dropped, nothing can
@@ -689,6 +710,7 @@ mod tests {
             etag: Some("\"a\"".into()),
             last_modified: Some("mon".into()),
             file_name: None,
+            content_type: None,
         }
     }
 

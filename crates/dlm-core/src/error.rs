@@ -47,6 +47,11 @@ pub enum Error {
          (the file was deleted; run dlm start to download it again)"
     )]
     ChecksumMismatch { expected: String, actual: String },
+    #[error(
+        "the site sent a different file than your browser got; the login may have expired \
+         (remove this download and click the link again)"
+    )]
+    DifferentFile,
     #[error("server ignored the byte range request")]
     RangeIgnored,
 }
@@ -63,7 +68,8 @@ impl From<std::io::Error> for Error {
 
 impl From<reqwest::Error> for Error {
     fn from(error: reqwest::Error) -> Self {
-        Error::Http(error)
+        // The address may contain a secret, and this text is saved and shown.
+        Error::Http(error.without_url())
     }
 }
 
@@ -99,7 +105,7 @@ fn cause_chain(error: &dyn std::error::Error) -> String {
 /// What a common HTTP error code means for the user.
 fn status_hint(status: u16) -> &'static str {
     match status {
-        401 | 403 => " (access denied: dlm can't download files that need a login)",
+        401 | 403 => " (access denied: the file may need a login)",
         404 | 410 => " (not found: check the URL)",
         429 | 503 => " (server busy: try again later)",
         500..=599 => " (server problem: try again later)",
@@ -183,13 +189,24 @@ mod tests {
         assert!(!Error::from(bad).is_temporary());
     }
 
+    #[tokio::test]
+    async fn network_error_hides_the_address() {
+        // Port 1: nothing listens there.
+        let url = "http://127.0.0.1:1/secret-token";
+        let refused = reqwest::Client::new().get(url).send().await.unwrap_err();
+        let text = Error::from(refused).to_string();
+        assert!(!text.contains("secret-token"), "{text}");
+        assert!(text.contains("refused"), "{text}");
+    }
+
     #[test]
     fn status_says_what_it_means() {
         assert_eq!(
             Error::Status(404).to_string(),
             "server answered HTTP 404 (not found: check the URL)"
         );
-        assert!(Error::Status(403).to_string().contains("access denied"));
+        let denied = Error::Status(403).to_string();
+        assert!(denied.contains("the file may need a login"), "{denied}");
         assert!(Error::Status(503).to_string().contains("try again later"));
         assert_eq!(Error::Status(418).to_string(), "server answered HTTP 418");
     }

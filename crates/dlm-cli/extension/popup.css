@@ -1,0 +1,161 @@
+:root {
+  color-scheme: light dark;
+  --text: #1c1e21;
+  --quiet: #5c636b;
+  --line: #dcdfe3;
+  --back: #ffffff;
+  --hover: #eef1f5;
+  --accent: #2563eb;
+  --bad: #b42318;
+}
+
+@media (prefers-color-scheme: dark) {
+  :root {
+    --text: #e8eaed;
+    --quiet: #a3aab3;
+    --line: #3a3e44;
+    --back: #1f2124;
+    --hover: #2c2f34;
+    --accent: #7aa5ff;
+    --bad: #ff9b8f;
+  }
+}
+
+[hidden] {
+  display: none !important;
+}
+
+body {
+  width: 340px;
+  margin: 0;
+  color: var(--text);
+  background: var(--back);
+  font: 13px/1.4 system-ui, sans-serif;
+}
+
+header,
+footer {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding: 8px 12px;
+}
+
+header {
+  border-bottom: 1px solid var(--line);
+}
+
+footer {
+  border-top: 1px solid var(--line);
+}
+
+h1 {
+  margin: 0;
+  font-size: 15px;
+}
+
+label {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+
+input,
+progress {
+  accent-color: var(--accent);
+}
+
+p {
+  margin: 0;
+  padding: 8px 12px;
+  color: var(--quiet);
+  overflow-wrap: anywhere;
+}
+
+#error,
+.failed .status {
+  color: var(--bad);
+}
+
+#refusal {
+  border-bottom: 1px solid var(--line);
+}
+
+#empty {
+  padding: 24px 12px;
+  text-align: center;
+}
+
+ul {
+  max-height: 380px;
+  margin: 0;
+  padding: 0;
+  overflow-y: auto;
+  list-style: none;
+}
+
+li {
+  display: grid;
+  grid-template-columns: 1fr auto;
+  align-items: center;
+  column-gap: 8px;
+  padding: 6px 12px;
+}
+
+li + li {
+  border-top: 1px solid var(--line);
+}
+
+.name {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-weight: 600;
+}
+
+progress,
+.status {
+  grid-column: 1 / -1;
+}
+
+progress {
+  width: 100%;
+  height: 6px;
+}
+
+.status {
+  color: var(--quiet);
+  overflow-wrap: anywhere;
+  font-variant-numeric: tabular-nums;
+}
+
+button {
+  min-width: 28px;
+  min-height: 28px;
+  padding: 0 8px;
+  color: inherit;
+  background: none;
+  border: 0;
+  border-radius: 6px;
+  font: inherit;
+  cursor: pointer;
+}
+
+.buttons button {
+  font-size: 17px;
+  line-height: 1;
+}
+
+button:hover:enabled {
+  background: var(--hover);
+}
+
+button:disabled {
+  opacity: 0.45;
+  cursor: default;
+}
+
+:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: -2px;
+}
