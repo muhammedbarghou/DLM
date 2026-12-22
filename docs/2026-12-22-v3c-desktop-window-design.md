@@ -1,6 +1,6 @@
 # v3c: Desktop window (`dlm-gui`), design
 
-Status: **approved by Muhammed, 2026-12-22**, with five new crates (see Constraints). Part 1: [engine plan](2026-12-22-v3c-1-engine.md). Builds on the [background engine](2026-12-19-v3a-background-engine-design.md) and the [browser extension](2026-12-19-v3b-browser-extension-design.md) (v0.5.0).
+Status: **approved by Muhammed, 2026-12-22**, with five new crates (see Constraints). Part 1: [engine plan](2026-12-22-v3c-1-engine.md), done. Part 2: [window plan](2026-12-22-v3c-2-window.md). Builds on the [background engine](2026-12-19-v3a-background-engine-design.md) and the [browser extension](2026-12-19-v3b-browser-extension-design.md) (v0.5.0).
 
 Marks: **[M]** Muhammed decided this. **[C]** Claude's call; change it freely.
 
