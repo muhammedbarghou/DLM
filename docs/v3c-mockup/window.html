@@ -1,0 +1,142 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>dlm window: mockup 1</title>
+<style>
+/* The theme as given; only the variables this page uses. */
+:root{color-scheme:light;--background:oklch(0.9842 0.0034 247.86);--foreground:oklch(0.2795 0.0368 260.03);--card:oklch(1 0 0);--primary:oklch(0.546 0.245 262.881);--primary-foreground:oklch(1 0 0);--secondary:oklch(0.696 0.17 162.48);--muted:oklch(0.9288 0.0126 255.51);--muted-foreground:oklch(0.4455 0.0374 257.28);--accent:oklch(0.7148 0.1257 215.22);--destructive:oklch(0.577 0.245 27.325);--border:oklch(0.869 0.0198 252.89);--input:oklch(0.922 0 0);--ring:oklch(0.7107 0.0351 256.79);--sidebar:oklch(0.985 0 0);--sidebar-foreground:oklch(0.145 0 0);--sidebar-accent:oklch(0.97 0 0);--sidebar-accent-foreground:oklch(0.205 0 0);--sidebar-border:oklch(0.922 0 0);--radius:.625rem;--shadow-sm:0 1px 3px 0 hsl(0 0% 0%/.1),0 1px 2px -1px hsl(0 0% 0%/.1);
+ --warning:oklch(0.769 0.165 70)}
+.dark{color-scheme:dark;--background:oklch(0.1995 0.0198 262.0232);--foreground:oklch(0.9801 0.0096 252.8096);--card:oklch(0.2417 0.0194 258.3564);--primary:oklch(0.6854 0.1699 252.9926);--primary-foreground:oklch(0.1995 0.0198 262.0232);--secondary:oklch(0.7233 0.1657 159.2353);--muted:oklch(0.2795 0.0204 260.609);--muted-foreground:oklch(0.7005 0.0204 248.1197);--accent:oklch(0.7748 0.1318 201.6395);--destructive:oklch(0.5494 0.1993 25.1156);--border:oklch(0.275 0 0);--input:oklch(0.325 0 0);--ring:oklch(0.556 0 0);--sidebar:oklch(0.205 0 0);--sidebar-foreground:oklch(0.985 0 0);--sidebar-accent:oklch(0.269 0 0);--sidebar-accent-foreground:oklch(0.985 0 0);--sidebar-border:oklch(0.275 0 0)}
+/* This page's names, all made from the theme. */
+:root{--mix:48%;--bg:var(--muted);--win:var(--background);--side:var(--sidebar);--line:var(--border);--text:var(--foreground);--quiet:var(--muted-foreground);--hover:color-mix(in oklab,var(--muted) 55%,var(--card));--track:var(--muted);--ac:var(--primary);
+ --act:color-mix(in oklab,var(--primary) 82%,var(--foreground));--acb:color-mix(in oklab,var(--primary) 13%,var(--card));
+ --ok:color-mix(in oklab,var(--secondary) var(--mix),var(--foreground));--okb:color-mix(in oklab,var(--secondary) 16%,var(--card));
+ --warn:color-mix(in oklab,var(--warning) var(--mix),var(--foreground));--warnb:color-mix(in oklab,var(--warning) 18%,var(--card));--warnbar:var(--warning);
+ --bad:color-mix(in oklab,var(--destructive) 88%,var(--foreground));--badb:color-mix(in oklab,var(--destructive) 12%,var(--card));
+ --cy:color-mix(in oklab,var(--accent) var(--mix),var(--foreground));--cyb:color-mix(in oklab,var(--accent) 16%,var(--card));--shadow:0 24px 60px -24px #0f172a59,0 0 0 1px var(--border)}
+.dark{--mix:88%;--track:var(--input);--bad:color-mix(in oklab,var(--destructive) 62%,var(--foreground));--badb:color-mix(in oklab,var(--destructive) 24%,var(--card))}
+*{box-sizing:border-box}
+body{margin:0;min-height:100vh;background:var(--bg);color:var(--text);font:14px/1.45 Inter,ui-sans-serif,sans-serif,system-ui;padding:18px 24px 40px}
+button,input{font:inherit;color:inherit}button{cursor:pointer;background:none;border:0}
+:focus-visible{outline:2px solid var(--ac);outline-offset:2px}
+svg{width:18px;height:18px;fill:none;stroke:currentColor;stroke-width:1.8;stroke-linecap:round;stroke-linejoin:round;flex:none}
+.bar{max-width:1240px;margin:0 auto 14px;display:flex;gap:18px;align-items:center;flex-wrap:wrap;color:var(--quiet)}
+.bar b{color:var(--text)}.seg{display:inline-flex;border:1px solid var(--line);border-radius:var(--radius);padding:3px;background:var(--card)}
+.seg button{padding:5px 12px;border-radius:6px}.seg button.on{background:var(--acb);color:var(--act);font-weight:600}
+.win{max-width:1240px;height:760px;margin:auto;background:var(--win);border-radius:calc(var(--radius) + 4px);box-shadow:var(--shadow);display:grid;grid-template-columns:224px 1fr;overflow:hidden;position:relative}
+.side{background:var(--side);border-right:1px solid var(--line);padding:18px 12px;display:flex;flex-direction:column;gap:2px;overflow:auto}
+.brand{display:flex;gap:10px;align-items:center;padding:0 8px 16px;font-weight:700;font-size:17px}.brand small{display:block;font-weight:400;font-size:12px;color:var(--quiet)}
+.logo{width:34px;height:34px;border-radius:var(--radius);background:var(--ac);color:var(--primary-foreground);display:grid;place-items:center}
+.nav{display:flex;align-items:center;gap:10px;width:100%;padding:8px 10px;border-radius:var(--radius);text-align:left}
+.nav:hover{background:var(--sidebar-accent)}.nav.on{background:var(--sidebar-accent);color:var(--sidebar-accent-foreground);font-weight:600;box-shadow:inset 3px 0 var(--primary)}.nav.on svg{color:var(--primary)}
+.nav span{margin-left:auto;font-size:12px;color:var(--quiet);font-variant-numeric:tabular-nums}.nav.on span{color:var(--act)}.side{color:var(--sidebar-foreground);border-color:var(--sidebar-border)}
+.side h2{font-size:12px;font-weight:600;color:var(--quiet);margin:14px 10px 4px}.grow{flex:1}
+main{display:flex;flex-direction:column;min-width:0}
+.top{display:flex;gap:10px;align-items:center;padding:16px 20px;border-bottom:1px solid var(--line)}
+.add{flex:1;max-width:460px;display:flex;border:1px solid var(--line);border-radius:var(--radius);background:var(--card);padding:4px}
+.add input{flex:1;border:0;background:none;padding:6px 10px;outline:0;min-width:0}.add:focus-within{border-color:var(--ac)}
+.pri{background:var(--ac);color:var(--primary-foreground);border-radius:var(--radius);padding:8px 14px;font-weight:600;display:inline-flex;gap:6px;align-items:center}
+.gh{display:inline-flex;gap:7px;align-items:center;padding:8px 10px;border-radius:var(--radius);white-space:nowrap}.gh:hover{background:var(--hover)}
+.wc{margin-left:auto;display:flex;color:var(--quiet)}.wc button{padding:6px}.wc svg{width:15px}
+.scroll{overflow:auto;padding:18px 20px;flex:1}
+.cards{display:grid;grid-template-columns:repeat(3,1fr);gap:14px;margin-bottom:16px}
+.card{border:1px solid var(--line);background:var(--card);border-radius:calc(var(--radius) + 4px);padding:14px 16px;display:flex;gap:14px;align-items:center}
+.card i{width:38px;height:38px;border-radius:var(--radius);display:grid;place-items:center}.card strong{display:block;font-size:19px;font-variant-numeric:tabular-nums;line-height:1.2}.card small{color:var(--quiet);font-size:13px}
+.card,.table,.set section{box-shadow:var(--shadow-sm)}.table{border:1px solid var(--line);border-radius:calc(var(--radius) + 4px);background:var(--card);overflow:hidden}
+.row{display:grid;grid-template-columns:minmax(200px,2.2fr) 124px minmax(150px,1.5fr) 92px 92px 72px;gap:14px;align-items:center;padding:11px 16px;border-top:1px solid var(--line);width:100%;text-align:left;cursor:pointer}
+.row.head{border:0;color:var(--quiet);font-size:13px;cursor:default;padding:10px 16px}.row:not(.head):hover,.row.sel{background:var(--hover)}
+.file{display:flex;gap:12px;align-items:center;min-width:0}.file>div{min-width:0}.file b,.file small{display:block;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}.file b{font-weight:600}small{color:var(--quiet);font-size:12.5px}
+.ic{width:38px;height:38px;border-radius:var(--radius);display:grid;place-items:center;flex:none;background:var(--hover);color:var(--quiet)}
+.ic.Compressed{background:var(--warnb);color:var(--warn)}.ic.Videos,.ic.Music{background:var(--acb);color:var(--act)}.ic.Programs{background:var(--okb);color:var(--ok)}
+.pill{justify-self:start;padding:3px 10px;border-radius:7px;font-size:12.5px;font-weight:600}
+.Downloading .pill{background:var(--acb);color:var(--act)}.Completed .pill{background:var(--okb);color:var(--ok)}.Paused .pill{background:var(--warnb);color:var(--warn)}.Failed .pill{background:var(--badb);color:var(--bad)}.Waiting .pill{background:var(--track);color:var(--quiet)}
+.track{height:5px;border-radius:var(--radius);background:var(--track);overflow:hidden;margin:3px 0 4px}.track i{display:block;height:100%;border-radius:var(--radius);background:var(--ac);transition:width .5s linear}
+.Completed .track i{background:var(--secondary)}.Paused .track i{background:var(--warnbar)}.num{font-variant-numeric:tabular-nums}
+.acts{display:flex;justify-content:flex-end}.acts button{padding:7px;border-radius:7px;color:var(--quiet)}.acts button:hover{background:var(--track);color:var(--text)}
+.det{position:absolute;inset:0 0 0 auto;width:400px;background:var(--win);border-left:1px solid var(--line);box-shadow:-24px 0 50px -30px #0006;transform:translateX(105%);visibility:hidden;transition:transform .22s ease,visibility .22s;display:flex;flex-direction:column}
+.det.open{transform:none;visibility:visible}.dh{display:flex;gap:12px;align-items:center;padding:18px}.dh .file{flex:1}
+.tabs{display:flex;gap:4px;padding:0 18px;border-bottom:1px solid var(--line)}.tabs button{padding:9px 10px;border-bottom:2px solid transparent;color:var(--quiet)}.tabs .on{color:var(--act);border-color:var(--ac);font-weight:600}
+.db{padding:20px 18px;flex:1;overflow:auto}.ring{display:grid;place-items:center;position:relative;margin:4px auto 20px;width:138px;height:138px}.ring svg{width:138px;height:138px;transform:rotate(-90deg);stroke-width:10}.ring b{position:absolute;font-size:27px}
+dl{display:grid;grid-template-columns:1fr 1fr;gap:14px;margin:0}dt{color:var(--quiet);font-size:12.5px}dd{margin:0;font-weight:600;overflow-wrap:anywhere}
+.df{display:flex;gap:10px;padding:16px 18px;border-top:1px solid var(--line)}.df button{flex:1;justify-content:center;border-radius:var(--radius);padding:9px}.out{border:1px solid var(--line);display:inline-flex;gap:7px;align-items:center}
+.set{max-width:680px;display:none}.settings .set{display:block}.settings .cards,.settings .table,.settings .top .add,.settings .top .gh{display:none}
+.set h1{font-size:20px;margin:0 0 14px}.set section{border:1px solid var(--line);background:var(--card);border-radius:calc(var(--radius) + 4px);margin-bottom:14px}.set h2{font-size:14px;margin:0;padding:12px 16px;border-bottom:1px solid var(--line)}
+.opt{display:flex;align-items:center;gap:16px;padding:12px 16px}.opt+.opt{border-top:1px solid var(--line)}.opt>div:first-child{flex:1}.opt b{display:block;font-weight:600}
+.opt input:not([type=checkbox]),.dlg input:not([type=checkbox]),select{border:1px solid var(--line);background:var(--background);border-radius:var(--radius);padding:7px 10px;width:100%}.opt input.n:not([type=checkbox]){width:74px;flex:none}.opt .f{display:flex;gap:8px;width:290px}
+input[type=checkbox]{appearance:none;width:38px;height:22px;border-radius:20px;background:var(--ring);position:relative;cursor:pointer;margin:0;flex:none}input[type=checkbox]:before{content:"";position:absolute;inset:3px auto auto 3px;width:16px;height:16px;border-radius:50%;background:#fff;transition:transform .15s}input[type=checkbox]:checked{background:var(--primary)}input[type=checkbox]:checked:before{transform:translateX(16px)}
+dialog{border:1px solid var(--line);border-radius:calc(var(--radius) + 4px);background:var(--card);color:var(--text);width:480px;padding:0;box-shadow:0 30px 80px -20px #0009}dialog::backdrop{background:#0f172a80}.dlg{padding:20px;display:grid;gap:14px}.dlg h1{font-size:17px;margin:0}.dlg label{display:grid;gap:5px;font-weight:600}.two{display:grid;grid-template-columns:1fr 110px;gap:12px}.dlg input{font-weight:400}.dlg .end{display:flex;justify-content:flex-end;gap:10px}.out{border-radius:var(--radius);padding:8px 14px}
+.toast{position:absolute;left:50%;bottom:22px;transform:translateX(-50%);background:var(--foreground);color:var(--background);border-radius:var(--radius);padding:9px 16px;opacity:0;pointer-events:none;transition:opacity .2s}.toast.on{opacity:1}
+.empty{padding:50px;text-align:center;color:var(--quiet)}
+@media (prefers-reduced-motion:reduce){*{transition:none!important}}
+</style>
+</head>
+<body>
+<div class="bar"><b>Try it: Settings, Add, and the options button next to it.</b>
+ <span>Theme</span><div class="seg" id="theme"><button class="on" data-v="light" data-choice="theme-light">Light</button><button data-v="dark" data-choice="theme-dark">Dark</button></div>
+<span>Mockup 2: your theme, plus Settings and Add</span></div>
+<div class="win">
+ <nav class="side"><div class="brand"><div class="logo" id="logo"></div><div>dlm<small>0.6.0</small></div></div><div id="nav"></div><h2>Categories</h2><div id="cats"></div><div class="grow"></div><div id="set"></div></nav>
+ <main>
+  <div class="top"><div class="add"><input placeholder="Paste a download link" aria-label="Download link"><button class="gh" id="optb" title="Choose name and folder" aria-label="Choose name and folder"></button><button class="pri" id="addb"></button></div><button class="gh" id="all"></button><button class="gh" id="clear"></button><div class="wc" id="wc"></div></div>
+  <div class="scroll"><div class="set"><h1>Settings</h1>
+<section><h2>Downloads</h2>
+<div class="opt"><div><b>Folder</b><small>Where new downloads go</small></div><div class="f"><input value="/home/you/Downloads" aria-label="Folder"><button class="out">Choose</button></div></div>
+<div class="opt"><div><b>Downloads at once</b><small>1 to 8. The others wait.</small></div><input class="n" type="number" min="1" max="8" value="3" aria-label="Downloads at once"></div>
+<div class="opt"><div><b>Parts per file</b><small>1 to 16. More can be faster.</small></div><input class="n" type="number" min="1" max="16" value="4" aria-label="Parts per file"></div>
+<div class="opt"><div><b>Limit the speed</b><small>For all downloads together, in MiB/s</small></div><input class="n" type="number" min="1" value="5" aria-label="Limit in MiB per second"><input type="checkbox" aria-label="Limit the speed"></div></section>
+<section><h2>Background</h2><div class="opt"><div><b>Start with the computer</b><small>Downloads continue when this window is closed, and after a restart</small></div><input type="checkbox" checked aria-label="Start with the computer"></div></section>
+<section><h2>Browser</h2><div class="opt"><div><b>Brave Origin Nightly</b><small style="color:var(--ok)">Connected</small></div><button class="out">Connect again</button></div></section>
+<section><h2>Appearance</h2><div class="opt"><div><b>Theme</b></div><div class="seg" id="theme2"><button data-v="system" class="on">System</button><button data-v="light">Light</button><button data-v="dark">Dark</button></div></div></section></div><div class="cards" id="cards"></div><div class="table"><div class="row head"><span>Name</span><span>Status</span><span>Progress</span><span>Speed</span><span>Added</span><span></span></div><div id="rows"></div></div></div>
+ </main>
+ <div class="toast" id="toast" role="status"></div>
+ <aside class="det" id="det" aria-label="Download details"></aside>
+</div>
+<dialog id="dlg"><form method="dialog" class="dlg"><h1>Add a download</h1><label>Link<input id="dl"></label><label>File name<input id="dn" placeholder="Taken from the link"></label><div class="two"><label>Folder<input value="/home/you/Downloads"></label><label>Parts<input type="number" min="1" max="16" value="4"></label></div><label>SHA-256 checksum (optional)<input placeholder="dlm checks the finished file against it"></label><div class="end"><button class="out" value="no">Cancel</button><button class="pri" value="ok">Add download</button></div></form></dialog>
+<script>
+const P={sliders:'<path d="M4 8h9m4 0h3M4 16h3m4 0h9"/><circle cx="15" cy="8" r="2"/><circle cx="9" cy="16" r="2"/>',down:'<path d="M12 4v11m-5-5 5 5 5-5M5 20h14"/>',list:'<path d="M4 6h16M4 12h16M4 18h10"/>',check:'<circle cx="12" cy="12" r="9"/><path d="m8.5 12 2.5 2.5 4.5-5"/>',pause:'<path d="M9 6v12M15 6v12"/>',play:'<path d="M8 5.5v13l10-6.5z"/>',warn:'<circle cx="12" cy="12" r="9"/><path d="M12 7.5v5.5m0 3v.1"/>',clock:'<circle cx="12" cy="12" r="9"/><path d="M12 7v5l3 2"/>',doc:'<path d="M7 3h7l4 4v14H7zM14 3v4h4M10 12h5M10 16h5"/>',zip:'<path d="M5 7h14v13H5zM4 4h16v3H4zM10 11h4"/>',video:'<rect x="3" y="6" width="12" height="12" rx="2"/><path d="m15 11 6-3v8l-6-3"/>',music:'<circle cx="7" cy="18" r="2.5"/><circle cx="17" cy="16" r="2.5"/><path d="M9.5 18V6l10-2v12"/>',image:'<rect x="4" y="5" width="16" height="14" rx="2"/><path d="m5 17 5-5 4 4 2-2 4 4"/>',prog:'<rect x="4" y="5" width="16" height="14" rx="2"/><path d="m8 10 2.500 2L8 14m5 1h3"/>',gear:'<circle cx="12" cy="12" r="3"/><path d="M12 3v3m0 12v3M3 12h3m12 0h3M5.600 5.600l2.100 2.100m8.600 8.600 2.100 2.100m0-12.800-2.100 2.100m-8.600 8.600-2.100 2.100"/>',folder:'<path d="M3 7h6l2 2h10v10H3z"/>',retry:'<path d="M19 12a7 7 0 1 1-2-5l2 2m0-5v5h-5"/>',x:'<path d="m6 6 12 12M18 6 6 18"/>',plus:'<path d="M12 5v14M5 12h14"/>',trash:'<path d="M5 7h14M9 7V4h6v3m-8 0 1 13h8l1-13"/>',speed:'<path d="M4 17a8 8 0 1 1 16 0M12 17l4-5"/>',min:'<path d="M6 12h12"/>',max:'<rect x="6" y="6" width="12" height="12" rx="1"/>'};
+const I=n=>`<svg viewBox="0 0 24 24" aria-hidden="true">${P[n]}</svg>`,$=i=>document.getElementById(i);
+const M=1048576,G=1024*M;
+let D=[[1,'linux-6.18.2.tar.xz','cdn.kernel.org','Compressed','Downloading',148*M,.72,8.7*M,'2m ago'],[2,'ubuntu-26.04.1-desktop.iso','releases.ubuntu.com','Compressed','Downloading',5.7*G,.45,3.6*M,'5m ago'],[3,'project-proposal.pdf','docs.example.com','Documents','Completed',2.4*M,1,0,'Yesterday'],[4,'assets-pack.zip','files.example.com','Compressed','Paused',1*G,.34,0,'Yesterday'],[5,'nature-documentary.mp4','videos.example.com','Videos','Downloading',890*M,.58,6.2*M,'Today'],[6,'podcast-episode-12.mp3','audio.example.com','Music','Waiting',64*M,0,0,'Today'],[7,'old-files-backup.zip','backup.example.com','Compressed','Failed',320*M,.12,0,'2 days ago'],[8,'dlm_0.6.0_amd64.deb','github.com','Programs','Completed',9.8*M,1,0,'3 days ago']].map(([id,name,host,cat,st,size,p,sp,added])=>({id,name,host,cat,st,size,p,sp,base:sp||4*M,added}));
+let view='All',sel=null,tab='Overview';
+const CI={Documents:'doc',Compressed:'zip',Videos:'video',Music:'music',Images:'image',Programs:'prog'};
+const F=[['All','list'],['Downloading','down'],['Waiting','clock'],['Paused','pause'],['Completed','check'],['Failed','warn']];
+const b=n=>n<M?(n/1024).toFixed(0)+' KiB':n<G?(n/M).toFixed(1)+' MiB':(n/G).toFixed(1)+' GiB';
+const left=d=>{const s=d.size*(1-d.p)/d.sp;return s<60?Math.ceil(s)+'s':s<3600?Math.floor(s/60)+'m '+Math.floor(s%60)+'s':Math.floor(s/3600)+'h '+Math.floor(s%3600/60)+'m'};
+const act=d=>({Downloading:['pause','Pause'],Waiting:['pause','Pause'],Paused:['play','Resume'],Failed:['retry','Try again'],Completed:['folder','Show in folder']})[d.st];
+const navb=(k,ic,n)=>`<button class="nav ${view===k?'on':''}" data-k="${k}">${I(ic)}${k==='All'?'All downloads':k}<span>${n||''}</span></button>`;
+const shown=()=>D.filter(d=>view==='All'||d.st===view||d.cat===view);
+function render(){
+ $('set').innerHTML=navb('Settings','gear','');document.querySelector('main').classList.toggle('settings',view==='Settings');
+ $('nav').innerHTML=F.map(([k,i])=>navb(k,i,k==='All'?D.length:D.filter(d=>d.st===k).length)).join('');
+ $('cats').innerHTML=Object.entries(CI).map(([k,i])=>navb(k,i,D.filter(d=>d.cat===k).length)).join('');
+ const A=D.filter(d=>d.st==='Downloading'),open=D.filter(d=>d.st!=='Completed'),paused=open.length&&open.every(d=>d.st==='Paused');
+ $('cards').innerHTML=[['down',A.length,'Downloading','--acb','--act'],['speed',b(A.reduce((s,d)=>s+d.sp,0))+'/s','Current speed','--okb','--ok'],['check','2.6 GiB','Downloaded today','--cyb','--cy']].map(([i,v,t,x,y])=>`<div class="card"><i style="background:var(${x});color:var(${y})">${I(i)}</i><div><strong>${v}</strong><small>${t}</small></div></div>`).join('');
+ $('all').innerHTML=paused?I('play')+'Resume all':I('pause')+'Pause all';
+ $('rows').innerHTML=shown().map(d=>{const[i,l]=act(d);return`<div class="row ${d.st} ${sel===d.id?'sel':''}" data-id="${d.id}" tabindex="0"><div class="file"><div class="ic ${d.cat}">${I(CI[d.cat])}</div><div><b title="${d.name}">${d.name}</b><small>${d.host}</small></div></div><span class="pill">${d.st}</span><div class="num">${d.st==='Failed'?'<small style="color:var(--bad)">Access denied: the file may need a login</small>':d.st==='Completed'?`<small>${b(d.size)}</small>`:`<div class="track"><i style="width:${d.p*100}%"></i></div><small>${Math.floor(d.p*100)}% of ${b(d.size)}</small>`}</div><div class="num">${d.sp?b(d.sp)+'/s<br><small>'+left(d)+' left</small>':'<small>–</small>'}</div><small>${d.added}</small><div class="acts"><button data-a="main" title="${l}" aria-label="${l} ${d.name}">${I(i)}</button><button data-a="rm" title="Remove" aria-label="Remove ${d.name}">${I('x')}</button></div></div>`}).join('')||'<div class="empty">Nothing here</div>';
+ details();
+}
+function details(){const d=D.find(d=>d.id===sel),e=$('det');e.classList.toggle('open',!!d);if(!d)return;const c=2*Math.PI*60,[i,l]=act(d),q=(t,v)=>`<div><dt>${t}</dt><dd class="num">${v}</dd></div>`;
+ const seg=[1.25,1.05,.92,.78].map(f=>Math.min(1,d.p*f));
+ e.className='det open '+d.st;e.innerHTML=`<div class="dh"><div class="file"><div class="ic ${d.cat}">${I(CI[d.cat])}</div><div><b>${d.name}</b><small>${d.host}</small></div></div><button class="gh" data-a="close" aria-label="Close details">${I('x')}</button></div><div class="tabs">${['Overview','Segments'].map(t=>`<button class="${tab===t?'on':''}" data-t="${t}">${t}</button>`).join('')}</div><div class="db">${tab==='Overview'?`<div class="ring"><svg viewBox="0 0 138 138"><circle cx="69" cy="69" r="60" stroke="var(--track)"/><circle cx="69" cy="69" r="60" stroke="var(${d.st==='Completed'?'--secondary':d.st==='Paused'?'--warnbar':d.st==='Failed'?'--destructive':'--ac'})" stroke-dasharray="${c*d.p} ${c}"/></svg><b class="num">${Math.floor(d.p*100)}%</b></div><dl>${q('Status',d.st)+q('Speed',d.sp?b(d.sp)+'/s':'–')+q('Downloaded',b(d.size*d.p))+q('Total size',b(d.size))+q('Time left',d.sp?left(d):'–')+q('Added',d.added)}<div style="grid-column:1/-1"><dt>Saved in</dt><dd>/home/you/Downloads</dd></div></dl>`:`<small>dlm downloads this file in 4 parts at once.</small>${seg.map((p,n)=>`<div style="margin-top:16px"><div style="display:flex;justify-content:space-between"><b>Part ${n+1}</b><small class="num">${Math.floor(p*100)}% of ${b(d.size/4)}</small></div><div class="track" style="height:8px"><i style="width:${p*100}%"></i></div></div>`).join('')}`}</div><div class="df"><button class="out" data-a="rm">${I('trash')}Remove</button><button class="pri" data-a="main">${I(i)}${l}</button></div>`}
+function main(d){if(d.st==='Completed')return;const go=d.st==='Paused'||d.st==='Failed';d.st=go?'Downloading':'Paused';d.sp=go?d.base:0}
+$('logo').innerHTML=I('down');$('addb').innerHTML=I('plus')+'Add';$('clear').innerHTML=I('trash')+'Clear done';$('wc').innerHTML=['min','max','x'].map(n=>`<button aria-label="${n}" tabindex="-1">${I(n)}</button>`).join('');$('optb').innerHTML=I('sliders');
+document.addEventListener('click',e=>{const t=e.target.closest('button,.row');if(!t)return;
+ const tp=t.parentElement.id;if(tp==='theme'||tp==='theme2'){const dk=t.dataset.v==='dark'||(t.dataset.v==='system'&&matchMedia('(prefers-color-scheme:dark)').matches);document.documentElement.classList.toggle('dark',dk);document.querySelectorAll('#theme2 button').forEach(x=>x.classList.toggle('on',x.dataset.v===t.dataset.v));document.querySelectorAll('#theme button').forEach(x=>x.classList.toggle('on',x.dataset.v===(dk?'dark':'light')));return}
+ if(t.closest('dialog')||(t.closest('.set')))return;
+ const inp=document.querySelector('.add input');if(t.id==='optb'){$('dl').value=inp.value;$('dlg').showModal();return}if(t.id==='addb'){add(inp.value);inp.value='';return}
+ const row=t.closest('.row'),id=row?+row.dataset.id:sel,d=D.find(d=>d.id===id);
+ if(t.dataset.k)view=t.dataset.k;else if(t.dataset.t)tab=t.dataset.t;else if(t.dataset.a==='close')sel=null;else if(t.dataset.a==='main')main(d);else if(t.dataset.a==='rm'){D=D.filter(x=>x!==d);if(sel===id)sel=null}
+ else if(t.id==='all'){const o=D.filter(d=>d.st!=='Completed'),r=o.every(d=>d.st==='Paused');o.forEach(d=>{d.st=r?'Downloading':'Paused';d.sp=r?d.base:0})}else if(t.id==='clear')D=D.filter(d=>d.st!=='Completed');else if(row&&id)sel=sel===id?null:id;render()});
+document.addEventListener('keydown',e=>{if(e.key==='Escape'){sel=null;render()}if(e.key==='Enter'&&e.target.matches('.row'))e.target.click()});
+let nid=20;function toast(x){$('toast').textContent=x;$('toast').classList.add('on');setTimeout(()=>$('toast').classList.remove('on'),2200)}
+function add(u,n){let U;try{U=new URL(u);if(!/^https?:$/.test(U.protocol))throw 0}catch{toast('Paste a link that starts with http:// or https://');return}
+ n=n||decodeURIComponent(U.pathname.split('/').pop())||'download';const x=n.split('.').pop().toLowerCase(),cat={pdf:'Documents',txt:'Documents',zip:'Compressed',xz:'Compressed',gz:'Compressed',iso:'Compressed',mp4:'Videos',mkv:'Videos',mp3:'Music',jpg:'Images',png:'Images',deb:'Programs'}[x]||'Documents';
+ D.unshift({id:++nid,name:n,host:U.host,cat,st:'Downloading',size:240*M,p:0,sp:5*M,base:5*M,added:'Just now'});view='All';render();toast('Added '+n)}
+$('dlg').addEventListener('close',()=>{if($('dlg').returnValue==='ok')add($('dl').value,$('dn').value);$('dlg').returnValue=''});
+document.querySelector('.add input').addEventListener('keydown',e=>{if(e.key==='Enter')$('addb').click()});
+setInterval(()=>{if(view==='Settings')return;if(document.querySelector('.row:focus,.acts button:focus,.det button:focus'))return;D.forEach(d=>{if(d.st==='Downloading'){d.sp=d.base*(.9+Math.random()*.2);d.p=Math.min(.99,d.p+d.sp/d.size)}});render()},1000);
+render();
+</script>
+</body>
+</html>
