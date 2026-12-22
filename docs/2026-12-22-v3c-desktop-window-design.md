@@ -149,6 +149,8 @@ Starting worked only if the daemon holds `dlm.lock` within 3 seconds; `systemctl
 
 The mockup draws its own minimise, maximise and close buttons. On GNOME with Wayland it's unclear whether moving, resizing, double-click to maximise and snapping to the screen's edge then all work. **This is tried first, with a throwaway window. If any of them doesn't work, the window gets the normal system title bar instead.** **[C]**
 
+Result, 2026-12-22: Muhammed tried all of it on GNOME 50 with Wayland, and it works. **Our own title bar stays. [M]**
+
 ## Safety
 
 - The page loads nothing from the internet: content policy `default-src 'self'`, no remote pages, links don't open inside the window.

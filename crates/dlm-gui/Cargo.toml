@@ -1,0 +1,17 @@
+[package]
+name = "dlm-gui"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
+description = "The desktop window of dlm, a download manager for Linux"
+# Needs system libraries that `cargo install` can't bring; it ships as a .deb.
+publish = false
+
+[dependencies]
+anyhow = "1.0.105"
+tauri = "2"
+tauri-plugin-single-instance = "2"
+
+[build-dependencies]
+tauri-build = "2"

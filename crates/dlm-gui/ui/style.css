@@ -1,0 +1,160 @@
+/* The theme as given; only the variables this page uses. */
+:root {
+  color-scheme: light;
+  --background: oklch(0.9842 0.0034 247.86);
+  --foreground: oklch(0.2795 0.0368 260.03);
+  --card: oklch(1 0 0);
+  --primary: oklch(0.546 0.245 262.881);
+  --primary-foreground: oklch(1 0 0);
+  --secondary: oklch(0.696 0.17 162.48);
+  --muted: oklch(0.9288 0.0126 255.51);
+  --muted-foreground: oklch(0.4455 0.0374 257.28);
+  --accent: oklch(0.7148 0.1257 215.22);
+  --destructive: oklch(0.577 0.245 27.325);
+  --border: oklch(0.869 0.0198 252.89);
+  --input: oklch(0.922 0 0);
+  --ring: oklch(0.7107 0.0351 256.79);
+  --sidebar: oklch(0.985 0 0);
+  --sidebar-foreground: oklch(0.145 0 0);
+  --sidebar-accent: oklch(0.97 0 0);
+  --sidebar-accent-foreground: oklch(0.205 0 0);
+  --sidebar-border: oklch(0.922 0 0);
+  --radius: .625rem;
+  --shadow-sm: 0 1px 3px 0 hsl(0 0% 0%/.1),0 1px 2px -1px hsl(0 0% 0%/.1);
+  --warning: oklch(0.769 0.165 70);
+}
+
+@media (prefers-color-scheme: dark) {
+  :root {
+    color-scheme: dark;
+    --background: oklch(0.1995 0.0198 262.0232);
+    --foreground: oklch(0.9801 0.0096 252.8096);
+    --card: oklch(0.2417 0.0194 258.3564);
+    --primary: oklch(0.6854 0.1699 252.9926);
+    --primary-foreground: oklch(0.1995 0.0198 262.0232);
+    --secondary: oklch(0.7233 0.1657 159.2353);
+    --muted: oklch(0.2795 0.0204 260.609);
+    --muted-foreground: oklch(0.7005 0.0204 248.1197);
+    --accent: oklch(0.7748 0.1318 201.6395);
+    --destructive: oklch(0.5494 0.1993 25.1156);
+    --border: oklch(0.275 0 0);
+    --input: oklch(0.325 0 0);
+    --ring: oklch(0.556 0 0);
+    --sidebar: oklch(0.205 0 0);
+    --sidebar-foreground: oklch(0.985 0 0);
+    --sidebar-accent: oklch(0.269 0 0);
+    --sidebar-accent-foreground: oklch(0.985 0 0);
+    --sidebar-border: oklch(0.275 0 0);
+  }
+}
+
+/* This page's names, all made from the theme. */
+:root {
+  --mix: 48%;
+  --bg: var(--muted);
+  --win: var(--background);
+  --side: var(--sidebar);
+  --line: var(--border);
+  --text: var(--foreground);
+  --quiet: var(--muted-foreground);
+  --hover: color-mix(in oklab,var(--muted) 55%,var(--card));
+  --track: var(--muted);
+  --ac: var(--primary);
+  --act: color-mix(in oklab,var(--primary) 82%,var(--foreground));
+  --acb: color-mix(in oklab,var(--primary) 13%,var(--card));
+  --ok: color-mix(in oklab,var(--secondary) var(--mix),var(--foreground));
+  --okb: color-mix(in oklab,var(--secondary) 16%,var(--card));
+  --warn: color-mix(in oklab,var(--warning) var(--mix),var(--foreground));
+  --warnb: color-mix(in oklab,var(--warning) 18%,var(--card));
+  --warnbar: var(--warning);
+  --bad: color-mix(in oklab,var(--destructive) 88%,var(--foreground));
+  --badb: color-mix(in oklab,var(--destructive) 12%,var(--card));
+  --cy: color-mix(in oklab,var(--accent) var(--mix),var(--foreground));
+  --cyb: color-mix(in oklab,var(--accent) 16%,var(--card));
+}
+
+@media (prefers-color-scheme: dark) {
+  :root {
+    --mix: 88%;
+    --track: var(--input);
+    --bad: color-mix(in oklab,var(--destructive) 62%,var(--foreground));
+    --badb: color-mix(in oklab,var(--destructive) 24%,var(--card));
+  }
+}
+
+
+* {
+  box-sizing: border-box;
+}
+
+html,
+body {
+  height: 100%;
+  margin: 0;
+  background: transparent;
+  color: var(--text);
+  font: 14px/1.45 Inter, ui-sans-serif, system-ui, sans-serif;
+}
+
+.window {
+  display: flex;
+  flex-direction: column;
+  height: 100%;
+  overflow: hidden;
+  background: var(--win);
+  border: 1px solid var(--line);
+  border-radius: 12px;
+}
+
+.maximized .window {
+  border: 0;
+  border-radius: 0;
+}
+
+header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding: 8px 10px 8px 18px;
+  border-bottom: 1px solid var(--line);
+  user-select: none;
+}
+
+main {
+  padding: 20px;
+}
+
+button {
+  color: inherit;
+  background: none;
+  border: 0;
+  font: inherit;
+  cursor: pointer;
+}
+
+.window-buttons button {
+  padding: 8px;
+  color: var(--quiet);
+  border-radius: var(--radius);
+}
+
+.window-buttons button:hover {
+  color: var(--text);
+  background: var(--hover);
+}
+
+svg {
+  display: block;
+  width: 16px;
+  height: 16px;
+  fill: none;
+  stroke: currentColor;
+  stroke-width: 1.8;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+}
+
+:focus-visible {
+  outline: 2px solid var(--ac);
+  outline-offset: 2px;
+}
