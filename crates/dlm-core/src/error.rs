@@ -33,6 +33,8 @@ pub enum Error {
         needed: u64,
         free: u64,
     },
+    #[error("{0}")]
+    ShowFolder(String),
     #[error("no download with ID {0}")]
     NotFound(u32),
     #[error("#{0} is already completed")]

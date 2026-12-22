@@ -127,10 +127,11 @@ pub fn show_folder(state_file: &Path, id: u32) -> Result<()> {
     let state = AppState::load(state_file)?;
     let index = state.index_of(id).ok_or(Error::NotFound(id))?;
     let folder = &state.items[index].output_dir;
-    let failed = |kind, text| Error::Io(std::io::Error::new(kind, text));
     if !folder.is_dir() {
-        let text = format!("{} doesn't exist", folder.display());
-        return Err(failed(std::io::ErrorKind::NotFound, text));
+        return Err(Error::ShowFolder(format!(
+            "{} doesn't exist",
+            folder.display()
+        )));
     }
     // Silent: for the browser extension, stdout carries only messages.
     Command::new("xdg-open")
@@ -140,8 +141,7 @@ pub fn show_folder(state_file: &Path, id: u32) -> Result<()> {
         .stderr(Stdio::null())
         .spawn()
         .map_err(|e| {
-            let text = format!("could not start xdg-open to show the folder: {e}");
-            failed(e.kind(), text)
+            Error::ShowFolder(format!("could not start xdg-open to show the folder: {e}"))
         })?;
     Ok(())
 }
@@ -246,6 +246,6 @@ mod tests {
         })
         .unwrap();
         let error = show_folder(&path, 1).unwrap_err().to_string();
-        assert!(error.contains("/no/such/folder doesn't exist"), "{error}");
+        assert_eq!(error, "/no/such/folder doesn't exist");
     }
 }

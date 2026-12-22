@@ -91,6 +91,7 @@ pub async fn run_queue(
         failed: HashSet::new(),
         completed: 0,
         last_config: None,
+        config_broken: false,
     };
     let mut paused = false;
     let mut failing_since: Option<Instant> = None;
@@ -170,6 +171,8 @@ struct Run {
     completed: usize,
     /// What reading the config file gave last time.
     last_config: Option<ConfigText>,
+    /// The config file had a mistake last time.
+    config_broken: bool,
 }
 
 /// The config file's text; `None` if there is no file.
@@ -195,11 +198,13 @@ impl Run {
             Err(kind) => Err(std::io::Error::from(*kind).into()),
         };
         self.last_config = Some(text);
+        let was_broken = std::mem::replace(&mut self.config_broken, false);
         let applied = match config {
-            Ok(config) if config == self.config => return,
+            Ok(config) if config == self.config && !was_broken => return,
             Ok(config) => self.use_config(config).is_ok(),
             Err(_) => false,
         };
+        self.config_broken = !applied;
         let _ = self.events.send(QueueEvent::Settings { applied });
     }
 

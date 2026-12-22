@@ -198,6 +198,13 @@ Steps 2 and 3–7 could be two plans; the engine changes are useful and testable
 
 **Suggested "You write" part:** `category(name)`, which turns a file name into a category, with its tests.
 
+## Learned while building the engine
+
+- An older `dlm` that saves the queue drops `recent`, so "Downloaded today" starts again. The README should say to update every `dlm` together.
+- Each change of the speed limit gives one free second. The window saves the limit when editing ends, not on every key.
+- `show_folder` doesn't wait for `xdg-open`. The window runs for hours, so it must collect the ended process.
+- The version must be raised to 0.6.0 before the window compares it with the daemon's.
+
 ## Left to the builder
 
 File layout inside `crates/dlm-gui`, names of commands and events, exact wording of errors, animation details, and how the page is tested with a made-up backend.

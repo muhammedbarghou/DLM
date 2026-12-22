@@ -99,10 +99,18 @@ fn daemon_info_path(state_file: &Path) -> PathBuf {
 /// What the running daemon was started with. `None` if no daemon runs, or if
 /// it is older than this file or has only just started.
 pub fn daemon_info(state_file: &Path) -> Result<Option<DaemonInfo>> {
-    if lock_holder(&queue_lock_path(state_file))? != Some(LockKind::Daemon) {
+    let lock = queue_lock_path(state_file);
+    let info = daemon_info_path(state_file);
+    if lock_holder(&lock)? != Some(LockKind::Daemon) {
         return Ok(None);
     }
-    let text = std::fs::read_to_string(daemon_info_path(state_file)).ok();
+    // The daemon writes the lock first. An older file is left over from an
+    // earlier daemon, and the running one doesn't know this file.
+    let changed = |path: &Path| std::fs::metadata(path).and_then(|m| m.modified()).ok();
+    if changed(&info) < changed(&lock) {
+        return Ok(None);
+    }
+    let text = std::fs::read_to_string(info).ok();
     Ok(text.and_then(|text| serde_json::from_str(&text).ok()))
 }
 
@@ -141,6 +149,17 @@ mod tests {
         drop(lock); // killed: nothing removed the file
         assert_eq!(daemon_info(&state).unwrap(), None);
         let (state, _lock) = running("info-start", LockKind::Start).await;
+        assert_eq!(daemon_info(&state).unwrap(), None);
+    }
+
+    #[tokio::test]
+    async fn info_of_an_earlier_daemon_is_ignored() {
+        let (state, lock) = running("info-older", LockKind::Daemon).await;
+        drop(lock); // killed
+        tokio::time::sleep(Duration::from_millis(50)).await;
+        // dlm 0.5.0 starts its daemon: it knows nothing about daemon.json.
+        let lock = take_lock(&queue_lock_path(&state), LockKind::Daemon).await;
+        assert!(lock.as_ref().unwrap().is_some());
         assert_eq!(daemon_info(&state).unwrap(), None);
     }
 

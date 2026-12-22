@@ -82,8 +82,12 @@ impl Config {
     /// an error, the file is as it was.
     pub fn change(path: &Path, setting: Setting) -> Result<Config> {
         // Of a symlink, the file it points to: renaming would replace the link.
-        let path = &std::fs::canonicalize(path).unwrap_or_else(|_| path.to_path_buf());
+        let real = std::fs::canonicalize(path).unwrap_or_else(|_| path.to_path_buf());
+        let path = real.as_path();
         let fail = |e: &dyn std::fmt::Display| Error::Config(format!("{}: {e}", path.display()));
+        if path.is_symlink() {
+            return Err(fail(&"links to a file that doesn't exist"));
+        }
         let old = match std::fs::read_to_string(path) {
             Ok(text) => text,
             Err(e) if e.kind() == std::io::ErrorKind::NotFound => String::new(),
@@ -423,5 +427,15 @@ speed_limit = '2M' # evenings
         assert_eq!(read(&real), "segments = 8\n");
         let mode = std::fs::metadata(&real).unwrap().permissions().mode();
         assert_eq!(mode & 0o777, 0o600);
+    }
+
+    #[test]
+    fn change_refuses_a_link_to_nowhere() {
+        let link = write_config("change-dangling", "");
+        std::fs::remove_file(&link).unwrap();
+        std::os::unix::fs::symlink("/no/such/config.toml", &link).unwrap();
+        let error = Config::change(&link, Setting::Segments(8)).unwrap_err();
+        assert!(error.to_string().contains("doesn't exist"), "{error}");
+        assert!(link.is_symlink());
     }
 }

@@ -961,3 +961,20 @@ async fn live_deleted_config_means_defaults() {
     })
     .await;
 }
+
+#[tokio::test]
+async fn live_undoing_a_mistake_is_reported() {
+    let config = "parallel_downloads = 2";
+    let live = Live::new("live-undo", config).await;
+    let events = live
+        .run(false, async {
+            // Each time long enough to be read.
+            tokio::time::sleep(Duration::from_millis(300)).await;
+            live.configure("parallel_downloads = 9");
+            tokio::time::sleep(Duration::from_millis(1500)).await;
+            live.configure(config);
+            tokio::time::sleep(Duration::from_millis(1500)).await;
+        })
+        .await;
+    assert_eq!(settings_events(&events), [false, true]);
+}
