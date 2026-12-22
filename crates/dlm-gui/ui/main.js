@@ -1,7 +1,9 @@
-// The window's own buttons. Moving it and double-clicking the title bar are
+// Puts the page together. Moving the window and double-clicking its top are
 // done by Tauri, for every element with `data-tauri-drag-region`.
 
-const appWindow = window.__TAURI__.window.getCurrentWindow();
+import { appWindow, call, on } from "./backend.js";
+import * as list from "./list.js";
+
 const $ = (id) => document.getElementById(id);
 
 $("minimize").addEventListener("click", () => appWindow.minimize());
@@ -14,3 +16,7 @@ async function showShape() {
 }
 window.addEventListener("resize", showShape);
 showShape();
+
+list.start();
+list.firstThenEvents(() => call("queue"), (show) => on("queue", show), list.show);
+$("version").textContent = await call("version");

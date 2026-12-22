@@ -1,3 +1,9 @@
+@font-face {
+  font-family: Inter;
+  font-weight: 100 900;
+  src: url("fonts/InterVariable.woff2") format("woff2");
+}
+
 /* The theme as given; only the variables this page uses. */
 :root {
   color-scheme: light;
@@ -82,9 +88,13 @@
   }
 }
 
-
 * {
   box-sizing: border-box;
+}
+
+[hidden],
+#icons {
+  display: none !important;
 }
 
 html,
@@ -93,12 +103,76 @@ body {
   margin: 0;
   background: transparent;
   color: var(--text);
-  font: 14px/1.45 Inter, ui-sans-serif, system-ui, sans-serif;
+  font: 14px/1.45 Inter, ui-sans-serif, sans-serif, system-ui;
 }
 
+svg {
+  display: block;
+  flex: none;
+  width: 18px;
+  height: 18px;
+  fill: none;
+  stroke: currentColor;
+  stroke-width: 1.8;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+}
+
+small {
+  display: block;
+  color: var(--quiet);
+  font-size: 12.5px;
+}
+
+.speed,
+.count,
+.progress,
+.left,
+.card strong {
+  font-variant-numeric: tabular-nums;
+}
+
+/* Buttons */
+
+button,
+input {
+  color: inherit;
+  font: inherit;
+}
+
+button {
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+  padding: 8px 10px;
+  background: none;
+  border: 0;
+  border-radius: var(--radius);
+  white-space: nowrap;
+  cursor: pointer;
+}
+
+.ghost:hover {
+  background: var(--hover);
+}
+
+.primary {
+  padding: 8px 14px;
+  color: var(--primary-foreground);
+  background: var(--ac);
+  font-weight: 600;
+}
+
+:focus-visible {
+  outline: 2px solid var(--ac);
+  outline-offset: 1px;
+}
+
+/* The window and its sidebar */
+
 .window {
-  display: flex;
-  flex-direction: column;
+  display: grid;
+  grid-template-columns: 224px 1fr;
   height: 100%;
   overflow: hidden;
   background: var(--win);
@@ -111,31 +185,139 @@ body {
   border-radius: 0;
 }
 
+nav {
+  display: flex;
+  flex-direction: column;
+  min-height: 0;
+  padding: 16px 12px;
+  color: var(--sidebar-foreground);
+  background: var(--side);
+  border-right: 1px solid var(--sidebar-border);
+}
+
+.brand {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 0 8px 16px;
+  font-size: 17px;
+  font-weight: 700;
+  user-select: none;
+}
+
+.brand small {
+  font-weight: 400;
+}
+
+.logo {
+  display: grid;
+  place-items: center;
+  width: 34px;
+  height: 34px;
+  color: var(--primary-foreground);
+  background: var(--ac);
+  border-radius: var(--radius);
+  pointer-events: none;
+}
+
+.filters {
+  flex: 1;
+  overflow-y: auto;
+}
+
+nav h2 {
+  margin: 14px 10px 4px;
+  color: var(--quiet);
+  font-size: 12px;
+  font-weight: 600;
+}
+
+nav button {
+  width: 100%;
+  margin-bottom: 2px;
+  text-align: left;
+}
+
+nav button:hover {
+  background: var(--sidebar-accent);
+}
+
+nav button[aria-current="true"] {
+  color: var(--sidebar-accent-foreground);
+  background: var(--sidebar-accent);
+  box-shadow: inset 3px 0 var(--ac);
+  font-weight: 600;
+}
+
+nav button[aria-current="true"] svg {
+  color: var(--ac);
+}
+
+.count {
+  margin-left: auto;
+  color: var(--quiet);
+  font-size: 12px;
+}
+
+/* The top */
+
+.content {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+  min-height: 0;
+}
+
 header {
   display: flex;
   align-items: center;
-  justify-content: space-between;
-  padding: 8px 10px 8px 18px;
+  gap: 10px;
+  padding: 14px 12px 14px 20px;
   border-bottom: 1px solid var(--line);
   user-select: none;
 }
 
-main {
-  padding: 20px;
+.add {
+  display: flex;
+  flex: 1;
+  max-width: 460px;
+  padding: 4px;
+  background: var(--card);
+  border: 1px solid var(--line);
+  border-radius: var(--radius);
 }
 
-button {
-  color: inherit;
+.add:focus-within {
+  border-color: var(--ac);
+}
+
+.add input {
+  flex: 1;
+  min-width: 0;
+  padding: 6px 10px;
   background: none;
   border: 0;
-  font: inherit;
-  cursor: pointer;
+  outline: 0;
+}
+
+.add .primary,
+.add .ghost {
+  border-radius: calc(var(--radius) - 3px);
+}
+
+::placeholder {
+  color: var(--quiet);
+  opacity: 1;
+}
+
+.window-buttons {
+  display: flex;
+  margin-left: auto;
 }
 
 .window-buttons button {
   padding: 8px;
   color: var(--quiet);
-  border-radius: var(--radius);
 }
 
 .window-buttons button:hover {
@@ -143,18 +325,262 @@ button {
   background: var(--hover);
 }
 
-svg {
-  display: block;
-  width: 16px;
-  height: 16px;
-  fill: none;
-  stroke: currentColor;
-  stroke-width: 1.8;
-  stroke-linecap: round;
-  stroke-linejoin: round;
+.window-buttons svg {
+  width: 15px;
+  height: 15px;
 }
 
-:focus-visible {
-  outline: 2px solid var(--ac);
-  outline-offset: 2px;
+/* Cards */
+
+main {
+  flex: 1;
+  padding: 18px 20px;
+  overflow-y: auto;
+}
+
+.cards {
+  display: grid;
+  grid-template-columns: repeat(3, 1fr);
+  gap: 14px;
+  margin-bottom: 16px;
+}
+
+.card,
+.table {
+  background: var(--card);
+  border: 1px solid var(--line);
+  border-radius: calc(var(--radius) + 4px);
+  box-shadow: var(--shadow-sm);
+}
+
+.card {
+  display: flex;
+  align-items: center;
+  gap: 14px;
+  padding: 14px 16px;
+}
+
+.card strong {
+  font-size: 19px;
+  line-height: 1.2;
+}
+
+.card-icon,
+.kind {
+  display: grid;
+  flex: none;
+  place-items: center;
+  width: 38px;
+  height: 38px;
+  border-radius: var(--radius);
+}
+
+.active .card-icon {
+  color: var(--act);
+  background: var(--acb);
+}
+
+.speed .card-icon {
+  color: var(--ok);
+  background: var(--okb);
+}
+
+.today .card-icon {
+  color: var(--cy);
+  background: var(--cyb);
+}
+
+/* The list */
+
+.table {
+  overflow: hidden;
+}
+
+.row {
+  display: grid;
+  grid-template-columns: minmax(200px, 2.2fr) 124px minmax(150px, 1.5fr) 92px 96px 72px;
+  align-items: center;
+  gap: 14px;
+  min-height: 62px;
+  padding: 11px 16px;
+  border-top: 1px solid var(--line);
+}
+
+.row.head {
+  min-height: 0;
+  padding: 10px 16px;
+  color: var(--quiet);
+  border: 0;
+  font-size: 13px;
+}
+
+.row:not(.head):hover {
+  background: var(--hover);
+}
+
+.file {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  min-width: 0;
+}
+
+.file > div {
+  min-width: 0;
+}
+
+.name,
+.site {
+  display: block;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.name {
+  font-weight: 600;
+}
+
+.kind {
+  color: var(--quiet);
+  background: var(--hover);
+}
+
+.kind.Compressed {
+  color: var(--warn);
+  background: var(--warnb);
+}
+
+.kind.Videos,
+.kind.Music {
+  color: var(--act);
+  background: var(--acb);
+}
+
+.kind.Images {
+  color: var(--cy);
+  background: var(--cyb);
+}
+
+.kind.Programs {
+  color: var(--ok);
+  background: var(--okb);
+}
+
+.status {
+  justify-self: start;
+  padding: 3px 10px;
+  color: var(--quiet);
+  background: var(--muted);
+  border-radius: 7px;
+  font-size: 12.5px;
+  font-weight: 600;
+}
+
+.Downloading .status {
+  color: var(--act);
+  background: var(--acb);
+}
+
+.Completed .status {
+  color: var(--ok);
+  background: var(--okb);
+}
+
+.Paused .status {
+  color: var(--warn);
+  background: var(--warnb);
+}
+
+.Failed .status {
+  color: var(--bad);
+  background: var(--badb);
+}
+
+.Failed .progress small {
+  color: var(--bad);
+  overflow-wrap: anywhere;
+}
+
+.bar {
+  height: 5px;
+  margin: 3px 0 4px;
+  overflow: hidden;
+  background: var(--track);
+  border-radius: 9px;
+}
+
+.bar i {
+  display: block;
+  height: 100%;
+  background: var(--ac);
+  border-radius: 9px;
+  transition: width 0.5s linear;
+}
+
+.Paused .bar i {
+  background: var(--warnbar);
+}
+
+.buttons {
+  display: flex;
+  justify-content: flex-end;
+}
+
+.buttons button {
+  padding: 8px;
+  color: var(--quiet);
+}
+
+.buttons button:hover {
+  color: var(--text);
+  background: var(--track);
+}
+
+#empty {
+  margin: 0;
+  padding: 48px;
+  color: var(--quiet);
+  border-top: 1px solid var(--line);
+  text-align: center;
+}
+
+#more {
+  display: flex;
+  margin: 12px auto 0;
+}
+
+/* Narrow: only icons in the sidebar, and no "Added" column */
+
+@media (max-width: 1119px) {
+  .window {
+    grid-template-columns: 64px 1fr;
+  }
+
+  nav .label,
+  nav .count {
+    display: none;
+  }
+
+  nav button {
+    justify-content: center;
+  }
+
+  .brand {
+    padding: 0 3px 16px;
+  }
+
+  .row {
+    grid-template-columns: minmax(200px, 2.2fr) 124px minmax(150px, 1.5fr) 92px 72px;
+  }
+
+  .row .added {
+    display: none;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  * {
+    transition: none !important;
+  }
 }

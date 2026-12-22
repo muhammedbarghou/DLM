@@ -21,3 +21,8 @@ fn read_queue() -> Result<view::Queue> {
         queue_is_running(&path)?,
     ))
 }
+
+#[tauri::command]
+pub fn version() -> &'static str {
+    env!("CARGO_PKG_VERSION")
+}

@@ -7,22 +7,106 @@
     <script type="module" src="main.js"></script>
   </head>
   <body>
+    <svg id="icons" aria-hidden="true">
+      <symbol id="icon-down" viewBox="0 0 24 24"><path d="M12 4v11m-5-5 5 5 5-5M5 20h14"/></symbol>
+      <symbol id="icon-list" viewBox="0 0 24 24"><path d="M4 6h16M4 12h16M4 18h10"/></symbol>
+      <symbol id="icon-check" viewBox="0 0 24 24"><circle cx="12" cy="12" r="9"/><path d="m8.5 12 2.5 2.5 4.5-5"/></symbol>
+      <symbol id="icon-pause" viewBox="0 0 24 24"><path d="M9 6v12M15 6v12"/></symbol>
+      <symbol id="icon-play" viewBox="0 0 24 24"><path d="M8 5.5v13l10-6.5z"/></symbol>
+      <symbol id="icon-warn" viewBox="0 0 24 24"><circle cx="12" cy="12" r="9"/><path d="M12 7.5v5.5m0 3v.1"/></symbol>
+      <symbol id="icon-clock" viewBox="0 0 24 24"><circle cx="12" cy="12" r="9"/><path d="M12 7v5l3 2"/></symbol>
+      <symbol id="icon-file" viewBox="0 0 24 24"><path d="M7 3h7l4 4v14H7zM14 3v4h4"/></symbol>
+      <symbol id="icon-document" viewBox="0 0 24 24"><path d="M7 3h7l4 4v14H7zM14 3v4h4M10 12h5M10 16h5"/></symbol>
+      <symbol id="icon-archive" viewBox="0 0 24 24"><path d="M5 7h14v13H5zM4 4h16v3H4zM10 11h4"/></symbol>
+      <symbol id="icon-video" viewBox="0 0 24 24"><rect x="3" y="6" width="12" height="12" rx="2"/><path d="m15 11 6-3v8l-6-3"/></symbol>
+      <symbol id="icon-music" viewBox="0 0 24 24"><circle cx="7" cy="18" r="2.5"/><circle cx="17" cy="16" r="2.5"/><path d="M9.5 18V6l10-2v12"/></symbol>
+      <symbol id="icon-image" viewBox="0 0 24 24"><rect x="4" y="5" width="16" height="14" rx="2"/><path d="m5 17 5-5 4 4 2-2 4 4"/></symbol>
+      <symbol id="icon-program" viewBox="0 0 24 24"><rect x="4" y="5" width="16" height="14" rx="2"/><path d="m8 10 2.5 2L8 14m5 1h3"/></symbol>
+      <symbol id="icon-gear" viewBox="0 0 24 24"><circle cx="12" cy="12" r="3"/><path d="M12 3v3m0 12v3M3 12h3m12 0h3M5.6 5.6l2.1 2.1m8.6 8.6 2.1 2.1m0-12.8-2.1 2.1m-8.6 8.6-2.1 2.1"/></symbol>
+      <symbol id="icon-folder" viewBox="0 0 24 24"><path d="M3 7h6l2 2h10v10H3z"/></symbol>
+      <symbol id="icon-retry" viewBox="0 0 24 24"><path d="M19 12a7 7 0 1 1-2-5l2 2m0-5v5h-5"/></symbol>
+      <symbol id="icon-cross" viewBox="0 0 24 24"><path d="m6 6 12 12M18 6 6 18"/></symbol>
+      <symbol id="icon-plus" viewBox="0 0 24 24"><path d="M12 5v14M5 12h14"/></symbol>
+      <symbol id="icon-trash" viewBox="0 0 24 24"><path d="M5 7h14M9 7V4h6v3m-8 0 1 13h8l1-13"/></symbol>
+      <symbol id="icon-speed" viewBox="0 0 24 24"><path d="M4 17a8 8 0 1 1 16 0M12 17l4-5"/></symbol>
+      <symbol id="icon-minus" viewBox="0 0 24 24"><path d="M6 12h12"/></symbol>
+      <symbol id="icon-square" viewBox="0 0 24 24"><rect x="6" y="6" width="12" height="12" rx="1"/></symbol>
+      <symbol id="icon-options" viewBox="0 0 24 24"><path d="M4 8h9m4 0h3M4 16h3m4 0h9"/><circle cx="15" cy="8" r="2"/><circle cx="9" cy="16" r="2"/></symbol>
+    </svg>
+
     <div class="window">
-      <header data-tauri-drag-region>
-        <strong data-tauri-drag-region>dlm</strong>
-        <div class="window-buttons">
-          <button id="minimize" title="Minimize" aria-label="Minimize">
-            <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 12h12" /></svg>
-          </button>
-          <button id="maximize" title="Maximize" aria-label="Maximize">
-            <svg viewBox="0 0 24 24" aria-hidden="true"><rect x="6" y="6" width="12" height="12" rx="1" /></svg>
-          </button>
-          <button id="close" title="Close" aria-label="Close">
-            <svg viewBox="0 0 24 24" aria-hidden="true"><path d="m6 6 12 12M18 6 6 18" /></svg>
-          </button>
+      <nav aria-label="Downloads">
+        <div class="brand" data-tauri-drag-region>
+          <span class="logo"><svg aria-hidden="true"><use href="#icon-down" /></svg></span>
+          <div class="label" data-tauri-drag-region>dlm<small id="version"></small></div>
         </div>
-      </header>
-      <main>The list comes here.</main>
+        <div class="filters">
+          <button data-filter="All"><svg aria-hidden="true"><use href="#icon-list" /></svg><span class="label">All downloads</span><span class="count"></span></button>
+          <button data-filter="Downloading"><svg aria-hidden="true"><use href="#icon-down" /></svg><span class="label">Downloading</span><span class="count"></span></button>
+          <button data-filter="Waiting"><svg aria-hidden="true"><use href="#icon-clock" /></svg><span class="label">Waiting</span><span class="count"></span></button>
+          <button data-filter="Paused"><svg aria-hidden="true"><use href="#icon-pause" /></svg><span class="label">Paused</span><span class="count"></span></button>
+          <button data-filter="Completed"><svg aria-hidden="true"><use href="#icon-check" /></svg><span class="label">Completed</span><span class="count"></span></button>
+          <button data-filter="Failed"><svg aria-hidden="true"><use href="#icon-warn" /></svg><span class="label">Failed</span><span class="count"></span></button>
+          <h2 class="label">Categories</h2>
+          <button data-filter="Documents"><svg aria-hidden="true"><use href="#icon-document" /></svg><span class="label">Documents</span><span class="count"></span></button>
+          <button data-filter="Compressed"><svg aria-hidden="true"><use href="#icon-archive" /></svg><span class="label">Compressed</span><span class="count"></span></button>
+          <button data-filter="Videos"><svg aria-hidden="true"><use href="#icon-video" /></svg><span class="label">Videos</span><span class="count"></span></button>
+          <button data-filter="Music"><svg aria-hidden="true"><use href="#icon-music" /></svg><span class="label">Music</span><span class="count"></span></button>
+          <button data-filter="Images"><svg aria-hidden="true"><use href="#icon-image" /></svg><span class="label">Images</span><span class="count"></span></button>
+          <button data-filter="Programs"><svg aria-hidden="true"><use href="#icon-program" /></svg><span class="label">Programs</span><span class="count"></span></button>
+        </div>
+        <button id="settings" title="Settings"><svg aria-hidden="true"><use href="#icon-gear" /></svg><span class="label">Settings</span></button>
+      </nav>
+
+      <div class="content">
+        <header data-tauri-drag-region>
+          <form id="add" class="add">
+            <input id="link" placeholder="Paste a download link" aria-label="Download link" autocomplete="off" spellcheck="false" />
+            <button type="button" id="options" class="ghost" title="Choose name and folder" aria-label="Choose name and folder"><svg aria-hidden="true"><use href="#icon-options" /></svg></button>
+            <button class="primary"><svg aria-hidden="true"><use href="#icon-plus" /></svg>Add</button>
+          </form>
+          <button id="toggle-all" class="ghost"><svg aria-hidden="true"><use href="#icon-pause" /></svg><span>Pause all</span></button>
+          <button id="clear" class="ghost"><svg aria-hidden="true"><use href="#icon-trash" /></svg><span>Clear done</span></button>
+          <div class="window-buttons">
+            <button id="minimize" title="Minimize" aria-label="Minimize"><svg aria-hidden="true"><use href="#icon-minus" /></svg></button>
+            <button id="maximize" title="Maximize" aria-label="Maximize"><svg aria-hidden="true"><use href="#icon-square" /></svg></button>
+            <button id="close" title="Close" aria-label="Close"><svg aria-hidden="true"><use href="#icon-cross" /></svg></button>
+          </div>
+        </header>
+        <main id="scroll">
+          <div class="cards">
+            <div class="card active"><span class="card-icon"><svg aria-hidden="true"><use href="#icon-down" /></svg></span><div><strong id="active">–</strong><small>Downloading</small></div></div>
+            <div class="card speed"><span class="card-icon"><svg aria-hidden="true"><use href="#icon-speed" /></svg></span><div><strong id="speed">–</strong><small>Current speed</small></div></div>
+            <div class="card today"><span class="card-icon"><svg aria-hidden="true"><use href="#icon-check" /></svg></span><div><strong id="today">–</strong><small>Downloaded today</small></div></div>
+          </div>
+          <div class="table">
+            <div class="row head" aria-hidden="true"><span>Name</span><span>Status</span><span>Progress</span><span>Speed</span><span class="added">Added</span><span></span></div>
+            <div id="rows"></div>
+            <p id="empty" hidden></p>
+          </div>
+          <button id="more" class="ghost" hidden>Show more</button>
+        </main>
+      </div>
     </div>
+
+    <template id="row">
+      <div class="row">
+        <div class="file">
+          <span class="kind"><svg aria-hidden="true"><use href="#icon-file" /></svg></span>
+          <div><b class="name"></b><small class="site"></small></div>
+        </div>
+        <span class="status"></span>
+        <div class="progress">
+          <div class="bar" role="progressbar" aria-valuemin="0" aria-valuemax="100"><i></i></div>
+          <small></small>
+        </div>
+        <div><span class="speed"></span><small class="left"></small></div>
+        <small class="added"></small>
+        <div class="buttons">
+          <button class="main"><svg aria-hidden="true"><use href="#icon-pause" /></svg></button>
+          <button class="remove" title="Remove"><svg aria-hidden="true"><use href="#icon-cross" /></svg></button>
+        </div>
+      </div>
+    </template>
   </body>
 </html>
