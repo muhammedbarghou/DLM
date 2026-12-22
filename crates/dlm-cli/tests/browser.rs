@@ -420,3 +420,32 @@ async fn name_cannot_leave_the_folder() {
     home.wait_for(DownloadStatus::Completed).await;
     assert!(home.out().join(".bashrc").exists());
 }
+
+#[tokio::test(flavor = "multi_thread")]
+async fn login_that_expires_while_waiting_is_not_saved_as_the_file() {
+    let (server, home) = (file_server().await, home("expires"));
+    let _daemon = home.daemon(&["--parallel", "1", "--limit", "50K"]).await;
+    let url = format!("{}/f.bin", server.uri());
+    home.add(&url);
+    home.wait_until_partly_done().await;
+    assert_eq!(ask(&home, offer(&url)).await["type"], "taken");
+
+    server.reset().await;
+    Mock::given(path("/f.bin"))
+        .respond_with(ResponseTemplate::new(200).set_body_raw("please log in", "text/html"))
+        .mount(&server)
+        .await;
+    assert!(home.dlm(&["pause", "1"]).status.success()); // frees the slot
+    let item = wait_until("item 2 to end", || {
+        let item = home.state().items[1].clone();
+        matches!(
+            item.status,
+            DownloadStatus::Failed | DownloadStatus::Completed
+        )
+        .then_some(item)
+    })
+    .await;
+    assert_eq!(item.status, DownloadStatus::Failed);
+    assert!(item.error_message.unwrap().contains("different file"));
+    assert!(!home.out().join("f.bin").exists());
+}

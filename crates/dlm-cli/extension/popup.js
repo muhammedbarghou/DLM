@@ -25,7 +25,7 @@ connection.onDisconnect.addListener(() => {
   if ($("error").hidden) showError(NO_CONNECTION);
 });
 connection.postMessage({ type: "watch" });
-chrome.runtime.sendMessage("panel opened").catch(() => {});
+tellBackground();
 
 // dlm sends a list only after a change. The clock also moves the speed down
 // when a download stalls.
@@ -160,6 +160,12 @@ function duration(seconds) {
   return `${Math.floor(s / 3600)}h ${Math.floor((s % 3600) / 60)}m`;
 }
 
+// Has the background script follow the queue again, for the badge and the
+// notifications: it stops when nothing is active.
+function tellBackground() {
+  chrome.runtime.sendMessage("queue changed").catch(() => {});
+}
+
 // Sends one request on its own connection. The open one then brings the
 // changed list.
 async function send(message) {
@@ -167,6 +173,7 @@ async function send(message) {
   try {
     const reply = await chrome.runtime.sendNativeMessage(HOST, message);
     if (reply.type === "error") showError(reply.message);
+    tellBackground();
   } catch {
     showError(NO_CONNECTION);
   }

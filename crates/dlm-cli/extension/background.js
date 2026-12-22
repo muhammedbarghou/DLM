@@ -100,7 +100,7 @@ const reportedFailures = new Set();
 
 chrome.runtime.onStartup.addListener(() => watch());
 chrome.runtime.onInstalled.addListener(() => watch());
-// The panel was opened: the queue may have changed while nobody watched.
+// The panel was opened or changed something, perhaps while nobody watched.
 chrome.runtime.onMessage.addListener(() => watch());
 
 // Follows the queue until nothing is active. `takenId` is an item dlm just

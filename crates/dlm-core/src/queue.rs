@@ -38,6 +38,7 @@ impl AppState {
         item.headers = options.headers;
         item.cookies = options.cookies;
         item.sha256 = options.sha256;
+        item.expected = options.expected;
         self.items.push(item);
         self.next_id += 1;
         Ok(id)
@@ -168,6 +169,7 @@ mod tests {
             headers: vec![("X-Token".into(), "abc".into())],
             cookies: vec!["a=1".into()],
             sha256: None,
+            expected: None,
         };
         let id = state
             .add_item("https://x.test/a", "/tmp".into(), options)

@@ -45,7 +45,8 @@ Now add the extension, once per browser:
   1. Open brave://extensions (or chrome://extensions)
   2. Turn on \"Developer mode\"
   3. Choose \"Load unpacked\" and pick {}
-After updating dlm, run this command again and press Reload on the extension.",
+After updating dlm, restart its daemon (systemctl --user restart dlm), run this
+command again and press Reload on the extension.",
         extension_dir(&data_dir).display()
     );
     Ok(ExitCode::SUCCESS)

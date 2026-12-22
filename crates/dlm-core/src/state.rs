@@ -6,6 +6,7 @@ use std::time::{SystemTime, UNIX_EPOCH};
 use serde::{Deserialize, Serialize};
 
 use crate::error::{Error, Result};
+use crate::probe::Expected;
 
 /// The state file format this version of dlm reads and writes.
 pub const STATE_VERSION: u32 = 1;
@@ -235,6 +236,10 @@ pub struct DownloadItem {
     /// remote file changed; starting over".
     #[serde(default)]
     pub notice: Option<String>,
+    /// Set for a download taken over from the browser: what it must get, now
+    /// and whenever it continues.
+    #[serde(default)]
+    pub expected: Option<Expected>,
 }
 
 /// What `dlm add` can set on a new item besides its URL and folder.
@@ -245,6 +250,7 @@ pub struct ItemOptions {
     pub headers: Vec<(String, String)>,
     pub cookies: Vec<String>,
     pub sha256: Option<String>,
+    pub expected: Option<Expected>,
 }
 
 impl DownloadItem {
@@ -273,6 +279,7 @@ impl DownloadItem {
             held: false,
             received: 0,
             notice: None,
+            expected: None,
         }
     }
 

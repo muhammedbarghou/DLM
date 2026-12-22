@@ -6,7 +6,7 @@ use std::time::Duration;
 
 use anyhow::{Error, Result, anyhow, bail};
 use dlm_core::config::Config;
-use dlm_core::probe::{RemoteInfo, build_client, probe, sanitize_file_name, validate_url};
+use dlm_core::probe::{Expected, build_client, probe, sanitize_file_name, validate_url};
 use dlm_core::request::build_headers;
 use dlm_core::state::{AppState, DownloadItem, DownloadStatus, ItemOptions};
 use tokio::time::error::Elapsed;
@@ -46,7 +46,7 @@ pub async fn download(state_file: &Path, offer: Offer, mut requests: Requests) -
         Err(reason) => return refuse(&reason),
     };
     let (started, mut connected) = tokio::select! {
-        started = timeout_at(deadline, wait_for_start(state_file, id, offer.size)) => {
+        started = timeout_at(deadline, wait_for_start(state_file, id)) => {
             (started.unwrap_or_else(too_slow), true)
         }
         () = &mut closed => (Err(anyhow!("the browser disconnected")), false),
@@ -68,7 +68,7 @@ pub async fn download(state_file: &Path, offer: Offer, mut requests: Requests) -
         let running = queue_is_running(state_file)?;
         let item = state.items.iter().find(|i| i.id == id);
         let started = item.is_some_and(|i| {
-            matches!(progress(i, offer.size), Some(Ok(())))
+            matches!(progress(i), Some(Ok(())))
                 // Nobody else may have it now, so keep a finished file.
                 && (connected || i.status == DownloadStatus::Completed)
         });
@@ -145,20 +145,25 @@ async fn check(config: &Config, offer: &Offer, candidate: &Candidate) -> Result<
         &build_headers(&headers, &cookies)?,
     )
     .await?;
-    if !same_file(offer.size, offer.mime.as_deref(), &remote) {
+    let expected = Expected {
+        size: offer.size,
+        content_type: offer.mime.clone(),
+    };
+    if !expected.matches(&remote) {
         bail!(DIFFERENT_FILE);
     }
     Ok(ItemOptions {
         file_name: offer.file_name.as_deref().and_then(sanitize_file_name),
         headers,
         cookies,
+        expected: Some(expected),
         ..ItemOptions::default()
     })
 }
 
 /// Waits until item `id` really downloads, or is sure to later. An error
 /// says why it won't.
-async fn wait_for_start(state_file: &Path, id: u32, size: Option<u64>) -> Result<()> {
+async fn wait_for_start(state_file: &Path, id: u32) -> Result<()> {
     let added = Instant::now();
     loop {
         let state = AppState::load(state_file)?;
@@ -166,7 +171,7 @@ async fn wait_for_start(state_file: &Path, id: u32, size: Option<u64>) -> Result
             bail!("The download was removed in dlm.");
         };
         let item = &state.items[index];
-        if let Some(result) = progress(item, size) {
+        if let Some(result) = progress(item) {
             return result;
         }
         if item.status != DownloadStatus::Downloading {
@@ -182,13 +187,8 @@ async fn wait_for_start(state_file: &Path, id: u32, size: Option<u64>) -> Result
 }
 
 /// Whether `item` got its first bytes, or why it never will; `None` if that
-/// is still open. `size` is what the browser saw.
-fn progress(item: &DownloadItem, size: Option<u64>) -> Option<Result<()>> {
-    if let (Some(size), Some(total)) = (size, item.total_size)
-        && size != total
-    {
-        return Some(Err(anyhow!(DIFFERENT_FILE)));
-    }
+/// is still open.
+fn progress(item: &DownloadItem) -> Option<Result<()>> {
     match item.status {
         DownloadStatus::Completed => Some(Ok(())),
         DownloadStatus::Failed => {
@@ -196,66 +196,5 @@ fn progress(item: &DownloadItem, size: Option<u64>) -> Option<Result<()>> {
             Some(Err(anyhow!(text)))
         }
         _ => (item.bytes_done() > 0).then_some(Ok(())),
-    }
-}
-
-/// Whether the server gives dlm the file the browser got: `size` and `mime`
-/// are what the browser saw, `remote` is what dlm sees. A login or error page
-/// must not be saved as the file, so in doubt the answer is no.
-pub fn same_file(size: Option<u64>, mime: Option<&str>, remote: &RemoteInfo) -> bool {
-    if let (Some(ours), Some(theirs)) = (size, remote.total_size) {
-        return ours == theirs;
-    }
-    match (mime, remote.content_type.as_deref()) {
-        (Some(ours), Some(theirs)) => ours.eq_ignore_ascii_case(theirs),
-        (None, Some("text/html")) => false,
-        _ => true,
-    }
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn same_file_rules() {
-        const PDF: Option<&str> = Some("application/pdf");
-        const HTML: Option<&str> = Some("text/html");
-        const JSON: Option<&str> = Some("application/json");
-        // The browser's size and type, the server's size and type, the answer.
-        let cases = [
-            // Both sizes known: only they count.
-            (Some(9), PDF, Some(9), PDF, true),
-            (Some(9), PDF, Some(9), JSON, true),
-            (Some(9), PDF, Some(8), PDF, false),
-            // A size missing: the types must match.
-            (None, PDF, Some(9), PDF, true),
-            (Some(9), PDF, None, PDF, true),
-            (None, Some("Application/PDF"), None, PDF, true),
-            (None, HTML, None, HTML, true),
-            (None, PDF, Some(9), HTML, false),
-            // A form download: dlm's plain request gets an error instead.
-            (None, PDF, Some(9), JSON, false),
-            // A type missing: only a web page is suspicious.
-            (None, None, None, HTML, false),
-            (None, None, None, PDF, true),
-            (None, PDF, None, None, true),
-            (None, None, None, None, true),
-        ];
-        for (size, mime, total_size, content_type, expected) in cases {
-            let remote = RemoteInfo {
-                total_size,
-                supports_ranges: false,
-                etag: None,
-                last_modified: None,
-                file_name: None,
-                content_type: content_type.map(String::from),
-            };
-            assert_eq!(
-                same_file(size, mime, &remote),
-                expected,
-                "browser {size:?} {mime:?}, server {total_size:?} {content_type:?}"
-            );
-        }
     }
 }

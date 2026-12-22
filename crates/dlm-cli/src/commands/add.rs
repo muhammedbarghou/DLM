@@ -20,6 +20,7 @@ pub fn run(args: DownloadArgs) -> Result<ExitCode> {
         headers,
         cookies,
         sha256: args.sha256,
+        expected: None,
     };
     let (id, shown) = AppState::modify(&super::state_file()?, |state| {
         let id = state.add_item(&args.url, output, options)?;

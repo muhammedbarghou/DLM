@@ -146,10 +146,12 @@ The extension's button opens a panel with the whole queue. There you can pause, 
 
 **Your browser keeps a download** when dlm can't take it, and the panel says why. For example, dlm isn't running, or the site gives dlm a different file, as with some forms. It also keeps private windows, files a page makes itself, and downloads started by other extensions.
 
-- **After updating dlm:** run `dlm browser install` again and press Reload on the extension.
+- **After updating dlm:** restart the daemon with `systemctl --user restart dlm`, run `dlm browser install` again, and press Reload on the extension.
 - **To remove it:** run `dlm browser remove`, then remove the extension in the browser.
-- **Links that work only once** may fail in dlm, because your browser has already used them. The browser's own download then continues.
-- **After a long pause,** a file behind a login may not resume, because its cookies expired.
+- **Links that work only once** may fail in dlm, because your browser has already used them. Usually the browser's own download then continues. If dlm was busy and had to queue the file, it fails later and you get a notification; click the link again.
+- **After a long pause,** a file behind a login may fail to continue, because its cookies expired. Remove it and click the link again.
+- **Forms:** if the site doesn't say how big the file is, dlm can't always tell that it got something else, such as the same report without your filters. Turn catching off for those.
+- **"Save link as":** the file still goes to `download_dir`. Your browser asks the extension before it asks you for a folder.
 - **Browsers installed as Snap or Flatpak** aren't found.
 
 ### Full-screen view

@@ -47,6 +47,11 @@ pub enum Error {
          (the file was deleted; run dlm start to download it again)"
     )]
     ChecksumMismatch { expected: String, actual: String },
+    #[error(
+        "the site sent a different file than your browser got; the login may have expired \
+         (remove this download and click the link again)"
+    )]
+    DifferentFile,
     #[error("server ignored the byte range request")]
     RangeIgnored,
 }
