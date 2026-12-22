@@ -1,3 +1,4 @@
+mod browser;
 mod commands;
 mod tui;
 mod ui;
@@ -112,8 +113,20 @@ struct StartArgs {
 
 #[tokio::main]
 async fn main() -> ExitCode {
-    let cli = Cli::parse();
-    let result = match cli.command {
+    let first_arg = std::env::args_os().nth(1);
+    let result = if browser::started_by_browser(first_arg.as_deref().and_then(|a| a.to_str())) {
+        browser::run().await
+    } else {
+        run_command(Cli::parse().command).await
+    };
+    result.unwrap_or_else(|e| {
+        eprintln!("error: {e:#}");
+        ExitCode::FAILURE
+    })
+}
+
+async fn run_command(command: Command) -> anyhow::Result<ExitCode> {
+    match command {
         Command::Get(args) => commands::get::run(args).await,
         Command::Add(args) => commands::add::run(args),
         Command::List => commands::list::run(),
@@ -127,11 +140,7 @@ async fn main() -> ExitCode {
         Command::Config {
             action: ConfigAction::Path,
         } => commands::config::path(),
-    };
-    result.unwrap_or_else(|e| {
-        eprintln!("error: {e:#}");
-        ExitCode::FAILURE
-    })
+    }
 }
 
 #[cfg(test)]

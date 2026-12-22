@@ -1,0 +1,10 @@
+{
+  "manifest_version": 3,
+  "name": "dlm",
+  "version": "1.0",
+  "description": "Downloads files with dlm, and shows and controls its queue.",
+  "minimum_chrome_version": "116",
+  "key": "MIIBIjANBgkqhkiG9w0BAQEFAAOCAQ8AMIIBCgKCAQEAmssZMeplDybHeWBWUzSiM9ykYsVe8mXcNzFmo8zXwhuvQNT5765fsc1SFoYaRvTa0sRD6Rl+0wJDBz9PpSzVDnK4pgvZi/lqcl/hF/4RHTRCpsTyKqhz33q9QOfix+0nLfvf7nPi1qOBygUVvAHkhnzv85vxsCTFaQYGrocUFX2Tms58BY8AdHwTFHQLg6+tK6L+oDZClxYTO5+KwK3CvUVNLCRU4OohyUMH7ujnofehCGTZCfzhOuHW0k8aJAXGygzgrzP2PTeSHIkh8vnCTnDMyGCEp0wgMlA7IJhRndgpLRM9h4nH6tveGEsvHB+A6iHrXsZ5V0ldG6l6fMqhCwIDAQAB",
+  "permissions": ["downloads", "cookies", "nativeMessaging", "notifications", "storage"],
+  "host_permissions": ["http://*/*", "https://*/*"]
+}

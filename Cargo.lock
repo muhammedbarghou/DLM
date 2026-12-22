@@ -609,6 +609,8 @@ dependencies = [
  "dlm-core",
  "indicatif",
  "ratatui",
+ "serde",
+ "serde_json",
  "tokio",
  "wiremock",
 ]
