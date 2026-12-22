@@ -220,8 +220,9 @@ describe("settings", { concurrency: 4 }, () => {
       await choose("dark");
       const dark = await page.run(back);
       assert.notEqual(dark, light);
-      await page.run(`location.reload()`).catch(() => {});
-      await page.until(`document.querySelector('[name="theme"]:checked')?.value === "dark"`);
+      // The old page looks the same and lives on for a moment: tell them apart.
+      await page.run(`window.isOldPage = true; location.reload()`).catch(() => {});
+      await page.until(`!window.isOldPage && document.readyState === "complete" && document.querySelector('[name="theme"]:checked')?.value === "dark"`);
       assert.equal(await page.run(back), dark);
       await choose("system");
       assert.equal(await page.run(back), light);
