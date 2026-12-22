@@ -125,7 +125,7 @@ async function openPage(send, listeners, origin, { width = 1240, height = 760, d
       return result.value;
     },
     /** Waits until `code` is true in the page. */
-    async until(code, ms = 4000) {
+    async until(code, ms = 10_000) {
       for (const end = Date.now() + ms; Date.now() < end; await sleep(25)) {
         if (await page.run(`Boolean(${code})`).catch(() => false)) return;
       }

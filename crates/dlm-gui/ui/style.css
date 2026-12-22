@@ -140,6 +140,16 @@ input {
   font: inherit;
 }
 
+/* WebKitGTK only knows the name with the prefix. */
+nav,
+header,
+button,
+.head,
+.card {
+  -webkit-user-select: none;
+  user-select: none;
+}
+
 button {
   display: inline-flex;
   align-items: center;
@@ -202,7 +212,6 @@ nav {
   padding: 0 8px 16px;
   font-size: 17px;
   font-weight: 700;
-  user-select: none;
 }
 
 .brand small {
@@ -274,7 +283,6 @@ header {
   gap: 10px;
   padding: 14px 12px 14px 20px;
   border-bottom: 1px solid var(--line);
-  user-select: none;
 }
 
 .add {
