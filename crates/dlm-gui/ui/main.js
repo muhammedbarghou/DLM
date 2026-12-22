@@ -4,6 +4,7 @@
 import { appWindow, call, on } from "./backend.js";
 import * as actions from "./actions.js";
 import * as add from "./add.js";
+import * as details from "./details.js";
 import * as list from "./list.js";
 import * as problem from "./problem.js";
 
@@ -20,7 +21,8 @@ async function showShape() {
 window.addEventListener("resize", showShape);
 showShape();
 
-list.start();
+list.start(details.render);
+details.start();
 actions.start();
 add.start();
 list.firstThenEvents(() => call("queue"), (show) => on("queue", show), list.show);

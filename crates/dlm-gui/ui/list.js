@@ -4,6 +4,7 @@
 // `textContent`, which shows them as plain text, never into `innerHTML`.
 
 import { Speed, ago, bytes, duration, today } from "./format.js";
+import { setIcon, setText } from "./page.js";
 
 /** Rows shown at first, and more with each click on "Show more". */
 const PAGE = 500;
@@ -27,6 +28,8 @@ const group = (item) => GROUPS[item.shown] ?? item.shown;
 let queue = { items: [], recent: [] };
 let filter = "All";
 let limit = PAGE;
+/** Called after each change of the page. */
+let onRender = () => {};
 /** The elements of each row shown, by item ID. */
 const rows = new Map();
 /** The speed of each running download, by item ID. */
@@ -61,7 +64,9 @@ export function areAllPaused() {
   return unfinished.length > 0 && unfinished.every(({ shown }) => shown === "Paused" || shown === "Pausing");
 }
 
-export function start() {
+/** `afterRender` brings other parts of the page up to date. */
+export function start(afterRender) {
+  onRender = afterRender;
   for (const button of document.querySelectorAll("[data-filter]")) {
     button.title = button.querySelector(".label").textContent; // for the narrow sidebar
     button.addEventListener("click", () => {
@@ -101,6 +106,7 @@ function render() {
   renderSidebar();
   renderCards();
   renderRows();
+  onRender();
 }
 
 function renderTop() {
@@ -127,7 +133,7 @@ function renderSidebar() {
 function renderCards() {
   let speed = 0;
   for (const item of queue.items) {
-    if (item.shown === "Downloading") speed += speeds.get(item.id)?.perSecond() ?? 0;
+    if (item.shown === "Downloading") speed += speedOf(item.id) ?? 0;
   }
   setText($("active"), queue.items.filter((item) => group(item) === "Downloading").length);
   setText($("speed"), `${bytes(speed)}/s`);
@@ -188,26 +194,39 @@ function newRow(id) {
   };
 }
 
-/** What the first button of a row does. */
-function mainAction(item) {
+/** What the first button of a download does: icon, text, and text before a name. */
+export function mainAction(item) {
   if (item.shown === "Completed") return ["folder", "Show in folder", "Show in folder:"];
   if (item.shown === "Failed") return ["retry", "Try again", "Try again:"];
   if (item.shown === "Paused" || item.shown === "Pausing") return ["play", "Resume", "Resume"];
   return ["pause", "Pause", "Pause"];
 }
 
+/** How a download looks, in the list and in the details. */
+export function look(item) {
+  return {
+    group: group(item),
+    label: LABELS[item.shown] ?? item.shown,
+    icon: ICONS[item.category] ?? "file",
+    percent: item.size ? Math.min(100, Math.floor((item.bytes / item.size) * 100)) : 0,
+  };
+}
+
+/** Bytes per second; `null` if it doesn't run or isn't known yet. */
+export const speedOf = (id) => speeds.get(id)?.perSecond() ?? null;
+
 function renderRow(row, item) {
   const isOver = item.shown === "Completed" || item.shown === "Failed";
   const hasBar = Boolean(item.size) && !isOver;
-  const percent = item.size ? Math.min(100, Math.floor((item.bytes / item.size) * 100)) : 0;
+  const { group, label: status, icon: kind, percent } = look(item);
 
-  row.element.className = `row ${group(item)}`;
+  row.element.className = `row ${group}`;
   row.kind.className = `kind ${item.category ?? ""}`;
-  setIcon(row.kindIcon, ICONS[item.category] ?? "file");
+  setIcon(row.kindIcon, kind);
   setText(row.name, item.name);
   row.name.title = item.name;
   setText(row.site, item.site);
-  setText(row.status, LABELS[item.shown] ?? item.shown);
+  setText(row.status, status);
 
   row.bar.hidden = !hasBar;
   row.bar.ariaValueNow = percent;
@@ -215,7 +234,7 @@ function renderRow(row, item) {
   row.fill.style.width = `${percent}%`;
   setText(row.progress, progressText(item, hasBar, percent));
 
-  const speed = speeds.get(item.id)?.perSecond() ?? null;
+  const speed = speedOf(item.id);
   const left = speed && item.size ? duration((item.size - item.bytes) / speed) : "";
   setText(row.speed, speed === null ? "–" : `${bytes(speed)}/s`);
   setText(row.left, left && `${left} left`);
@@ -232,15 +251,4 @@ function progressText(item, hasBar, percent) {
   if (item.shown === "Failed") return item.error ?? "";
   if (item.shown === "Completed") return bytes(item.size ?? item.bytes);
   return hasBar ? `${percent}% of ${bytes(item.size)}` : bytes(item.bytes);
-}
-
-/** Only touches the page if the text is new: most rows stay the same. */
-function setText(element, text) {
-  const value = String(text);
-  if (element.textContent !== value) element.textContent = value;
-}
-
-function setIcon(use, name) {
-  const href = `#icon-${name}`;
-  if (use.getAttribute("href") !== href) use.setAttribute("href", href);
 }

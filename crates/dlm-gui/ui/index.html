@@ -75,6 +75,7 @@
           </div>
         </header>
         <div id="problem" role="alert" hidden><span id="problem-text"></span><button id="problem-button"></button></div>
+        <div class="below">
         <main id="scroll">
           <div class="cards">
             <div class="card active"><span class="card-icon"><svg aria-hidden="true"><use href="#icon-down" /></svg></span><div><strong id="active">–</strong><small>Downloading</small></div></div>
@@ -88,6 +89,45 @@
           </div>
           <button id="more" class="ghost" hidden>Show more</button>
         </main>
+        <aside id="details" aria-label="Details of the download" hidden>
+          <div class="file">
+            <span class="kind"><svg aria-hidden="true"><use href="#icon-file" /></svg></span>
+            <div><b class="name"></b><small class="site"></small></div>
+            <button class="ghost close" title="Close" aria-label="Close details"><svg aria-hidden="true"><use href="#icon-cross" /></svg></button>
+          </div>
+          <div class="tabs" role="tablist">
+            <button role="tab" data-tab="overview">Overview</button>
+            <button role="tab" data-tab="segments">Segments</button>
+          </div>
+          <div class="facts">
+            <div class="overview">
+              <svg class="ring" viewBox="0 0 138 138" aria-hidden="true">
+                <circle class="track" cx="69" cy="69" r="60" />
+                <circle class="fill" cx="69" cy="69" r="60" transform="rotate(-90 69 69)" />
+                <text x="69" y="69"></text>
+              </svg>
+              <p class="error" hidden></p>
+              <dl>
+                <div><dt>Status</dt><dd data-fact="status"></dd></div>
+                <div><dt>Speed</dt><dd data-fact="speed"></dd></div>
+                <div><dt>Downloaded</dt><dd data-fact="done"></dd></div>
+                <div><dt>Total size</dt><dd data-fact="size"></dd></div>
+                <div><dt>Time left</dt><dd data-fact="left"></dd></div>
+                <div><dt>Added</dt><dd data-fact="added"></dd></div>
+                <div class="wide"><dt>Saved in</dt><dd data-fact="folder"></dd></div>
+              </dl>
+            </div>
+            <div class="segments">
+              <small>dlm downloads this file in several parts at once.</small>
+              <div class="parts"></div>
+            </div>
+          </div>
+          <div class="ends">
+            <button class="outlined remove"><svg aria-hidden="true"><use href="#icon-trash" /></svg>Remove</button>
+            <button class="primary main"><svg aria-hidden="true"><use href="#icon-pause" /></svg><span></span></button>
+          </div>
+        </aside>
+        </div>
       </div>
     </div>
 
@@ -123,8 +163,15 @@
 
     <p id="message" role="status" hidden></p>
 
+    <template id="part">
+      <div class="part">
+        <div><b></b><small></small></div>
+        <div class="bar" role="progressbar" aria-valuemin="0" aria-valuemax="100"><i></i></div>
+      </div>
+    </template>
+
     <template id="row">
-      <div class="row">
+      <div class="row" tabindex="0">
         <div class="file">
           <span class="kind"><svg aria-hidden="true"><use href="#icon-file" /></svg></span>
           <div><b class="name"></b><small class="site"></small></div>
