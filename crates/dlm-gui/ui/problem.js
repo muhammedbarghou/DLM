@@ -66,13 +66,15 @@ export async function fix(text, action) {
   render();
 }
 
-/** Makes sure that something downloads. */
+/** Starts the daemon if nobody downloads the queue. */
+export const ensureRunning = () => fix("Starting…", () => call("start_queue"));
+
 export function start() {
   $("problem-button").addEventListener("click", () => {
     const { busy, command } = BARS[problem.kind](problem);
     fix(busy, () => call(command));
   });
-  return fix("Starting…", () => call("start_queue"));
+  ensureRunning();
 }
 
 function render() {

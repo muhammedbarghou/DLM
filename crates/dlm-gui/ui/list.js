@@ -52,6 +52,15 @@ export function show(newQueue) {
   render();
 }
 
+/** The item with this ID, if it is still there. */
+export const find = (id) => queue.items.find((item) => item.id === id);
+
+/** Whether everything unfinished is paused, and there is something. */
+export function areAllPaused() {
+  const unfinished = queue.items.filter((item) => item.shown !== "Completed");
+  return unfinished.length > 0 && unfinished.every(({ shown }) => shown === "Paused" || shown === "Pausing");
+}
+
 export function start() {
   for (const button of document.querySelectorAll("[data-filter]")) {
     button.title = button.querySelector(".label").textContent; // for the narrow sidebar
@@ -88,9 +97,19 @@ function measure() {
 const matches = (item) => filter === "All" || group(item) === filter || item.category === filter;
 
 function render() {
+  renderTop();
   renderSidebar();
   renderCards();
   renderRows();
+}
+
+function renderTop() {
+  const isDone = (item) => item.shown === "Completed";
+  const allPaused = areAllPaused();
+  setText($("toggle-all").querySelector("span"), allPaused ? "Resume all" : "Pause all");
+  setIcon($("toggle-all").querySelector("use"), allPaused ? "play" : "pause");
+  $("toggle-all").disabled = queue.items.every(isDone);
+  $("clear").disabled = !queue.items.some(isDone);
 }
 
 function renderSidebar() {

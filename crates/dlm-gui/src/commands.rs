@@ -6,8 +6,12 @@
 
 use std::sync::Mutex;
 
+use dlm_core::config::Config;
+use dlm_core::control;
+use dlm_core::state::{DownloadItem, DownloadStatus};
 use tauri::State;
 
+use crate::actions::{self, FieldError, NewDownload};
 use crate::daemon::{self, Autostart, Env, Problem};
 use crate::view::Queue;
 
@@ -66,4 +70,58 @@ pub fn autostart(env: State<Env>) -> Autostart {
 #[tauri::command(async)]
 pub fn set_autostart(env: State<Env>, on: bool) -> Result<(), String> {
     daemon::set_autostart(&env, on).map_err(|e| format!("{e:#}"))
+}
+
+/// Errors name the field they belong to.
+#[tauri::command(async)]
+pub fn add(env: State<Env>, new: NewDownload) -> Result<u32, Vec<FieldError>> {
+    let config = Config::load().map_err(|e| {
+        vec![FieldError {
+            field: "link",
+            text: e.to_string(),
+        }]
+    })?;
+    actions::add(&env.state_file, &config, &new)
+}
+
+/// What an action in `control.rs` gave, for the page: only errors matter.
+fn done<T>(result: dlm_core::error::Result<T>) -> Result<(), String> {
+    result.map(drop).map_err(|e| e.to_string())
+}
+
+#[tauri::command(async)]
+pub fn pause(env: State<Env>, id: u32) -> Result<(), String> {
+    done(control::pause(&env.state_file, id))
+}
+
+#[tauri::command(async)]
+pub fn resume(env: State<Env>, id: u32) -> Result<(), String> {
+    done(control::resume(&env.state_file, id))
+}
+
+#[tauri::command(async)]
+pub fn pause_all(env: State<Env>) -> Result<(), String> {
+    done(control::pause_all(&env.state_file))
+}
+
+#[tauri::command(async)]
+pub fn resume_all(env: State<Env>) -> Result<(), String> {
+    done(control::resume_all(&env.state_file))
+}
+
+#[tauri::command(async)]
+pub fn clear(env: State<Env>) -> Result<(), String> {
+    done(control::clear(&env.state_file))
+}
+
+/// Stops a running download first. Deletes a partial file, never a finished one.
+#[tauri::command]
+pub async fn remove(env: State<'_, Env>, id: u32) -> Result<(), String> {
+    let is_partial = |item: &DownloadItem| item.status != DownloadStatus::Completed;
+    done(control::stop_and_remove(&env.state_file, id, is_partial).await)
+}
+
+#[tauri::command(async)]
+pub fn show_folder(env: State<Env>, id: u32) -> Result<(), String> {
+    done(control::show_folder(&env.state_file, id))
 }

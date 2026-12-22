@@ -278,6 +278,7 @@ header {
 }
 
 .add {
+  position: relative;
   display: flex;
   flex: 1;
   max-width: 460px;
@@ -328,6 +329,137 @@ header {
 .window-buttons svg {
   width: 15px;
   height: 15px;
+}
+
+/* Dialogs and messages */
+
+.error {
+  color: var(--bad);
+}
+
+#link-error {
+  position: absolute;
+  top: 100%;
+  left: 0;
+  z-index: 1;
+  margin: 6px 0 0;
+  padding: 6px 12px;
+  background: var(--card);
+  border: 1px solid var(--line);
+  border-radius: var(--radius);
+  box-shadow: var(--shadow-sm);
+}
+
+button:disabled {
+  opacity: 0.45;
+  cursor: default;
+}
+
+.outlined {
+  padding: 8px 14px;
+  background: var(--card);
+  border: 1px solid var(--line);
+}
+
+.outlined:hover {
+  background: var(--hover);
+}
+
+.danger {
+  color: #fff;
+  background: oklch(0.5494 0.1993 25.1156);
+}
+
+dialog {
+  width: 480px;
+  max-width: calc(100% - 40px);
+  padding: 20px;
+  color: var(--text);
+  background: var(--card);
+  border: 1px solid var(--line);
+  border-radius: calc(var(--radius) + 4px);
+}
+
+dialog::backdrop {
+  background: #0f172a80;
+}
+
+dialog form {
+  display: grid;
+  gap: 14px;
+}
+
+dialog h1 {
+  margin: 0;
+  font-size: 17px;
+}
+
+dialog p {
+  margin: 0;
+  overflow-wrap: anywhere;
+}
+
+label {
+  display: grid;
+  gap: 5px;
+  align-content: start;
+  font-weight: 600;
+}
+
+label input {
+  width: 100%;
+  min-width: 0;
+  padding: 8px 10px;
+  background: var(--win);
+  border: 1px solid var(--line);
+  border-radius: var(--radius);
+  font-weight: 400;
+}
+
+label input[aria-invalid="true"] {
+  border-color: var(--bad);
+}
+
+label .error {
+  font-weight: 400;
+}
+
+.folder-and-parts {
+  display: grid;
+  grid-template-columns: 1fr 90px;
+  gap: 12px;
+}
+
+.with-button {
+  display: grid;
+  grid-template-columns: 1fr auto;
+  gap: 8px;
+}
+
+.with-button button {
+  align-self: start;
+  margin-top: 25px;
+}
+
+.ends {
+  display: flex;
+  justify-content: flex-end;
+  gap: 10px;
+}
+
+#message {
+  position: fixed;
+  bottom: 22px;
+  left: 50%;
+  z-index: 2;
+  max-width: 80%;
+  margin: 0;
+  padding: 9px 16px;
+  color: var(--win);
+  background: var(--text);
+  border-radius: var(--radius);
+  overflow-wrap: anywhere;
+  transform: translateX(-50%);
 }
 
 /* The bar that says what is wrong */

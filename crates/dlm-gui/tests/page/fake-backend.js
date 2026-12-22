@@ -15,6 +15,8 @@ export async function on(event, handler) {
   handlers.set(event, handler);
 }
 
+export const chooseFolder = () => call("choose_folder");
+
 export const appWindow = {
   minimize: () => calls.push(["minimize"]),
   toggleMaximize: () => calls.push(["toggleMaximize"]),

@@ -2,6 +2,8 @@
 // done by Tauri, for every element with `data-tauri-drag-region`.
 
 import { appWindow, call, on } from "./backend.js";
+import * as actions from "./actions.js";
+import * as add from "./add.js";
 import * as list from "./list.js";
 import * as problem from "./problem.js";
 
@@ -19,6 +21,8 @@ window.addEventListener("resize", showShape);
 showShape();
 
 list.start();
+actions.start();
+add.start();
 list.firstThenEvents(() => call("queue"), (show) => on("queue", show), list.show);
 list.firstThenEvents(() => call("problem"), (show) => on("problem", show), problem.show);
 problem.start();

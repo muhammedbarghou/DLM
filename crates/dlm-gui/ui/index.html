@@ -64,6 +64,7 @@
             <input id="link" placeholder="Paste a download link" aria-label="Download link" autocomplete="off" spellcheck="false" />
             <button type="button" id="options" class="ghost" title="Choose name and folder" aria-label="Choose name and folder"><svg aria-hidden="true"><use href="#icon-options" /></svg></button>
             <button class="primary"><svg aria-hidden="true"><use href="#icon-plus" /></svg>Add</button>
+            <p id="link-error" class="error" role="alert" hidden></p>
           </form>
           <button id="toggle-all" class="ghost"><svg aria-hidden="true"><use href="#icon-pause" /></svg><span>Pause all</span></button>
           <button id="clear" class="ghost"><svg aria-hidden="true"><use href="#icon-trash" /></svg><span>Clear done</span></button>
@@ -89,6 +90,38 @@
         </main>
       </div>
     </div>
+
+    <dialog id="add-dialog" aria-labelledby="add-title">
+      <form novalidate>
+        <h1 id="add-title">Add a download</h1>
+        <label>Link<input name="link" placeholder="https://" autocomplete="off" spellcheck="false" /><small class="error" data-for="link" role="alert" hidden></small></label>
+        <label>File name<input name="name" placeholder="Taken from the link" autocomplete="off" spellcheck="false" /><small class="error" data-for="name" role="alert" hidden></small></label>
+        <div class="folder-and-parts">
+          <div class="with-button">
+        <label>Folder<input name="folder" placeholder="Your download folder" autocomplete="off" spellcheck="false" /><small class="error" data-for="folder" role="alert" hidden></small></label>
+            <button type="button" id="choose-folder" class="outlined">Choose</button>
+          </div>
+        <label>Parts<input name="parts" placeholder="Usual" autocomplete="off" spellcheck="false" type="number" min="1" max="16" /><small class="error" data-for="parts" role="alert" hidden></small></label>
+        </div>
+        <label>SHA-256 checksum<input name="sha256" placeholder="Optional: dlm checks the finished file against it" autocomplete="off" spellcheck="false" /><small class="error" data-for="sha256" role="alert" hidden></small></label>
+        <div class="ends">
+          <button type="button" class="outlined cancel">Cancel</button>
+          <button class="primary">Add download</button>
+        </div>
+      </form>
+    </dialog>
+
+    <dialog id="confirm" aria-labelledby="confirm-text">
+      <form method="dialog">
+        <p id="confirm-text"></p>
+        <div class="ends">
+          <button class="outlined cancel" value="cancel" autofocus>Keep it</button>
+          <button class="primary danger" value="remove">Remove</button>
+        </div>
+      </form>
+    </dialog>
+
+    <p id="message" role="status" hidden></p>
 
     <template id="row">
       <div class="row">

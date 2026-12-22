@@ -134,7 +134,7 @@ pub fn show_folder(state_file: &Path, id: u32) -> Result<()> {
         )));
     }
     // Silent: for the browser extension, stdout carries only messages.
-    Command::new("xdg-open")
+    let mut opener = Command::new("xdg-open")
         .arg(folder)
         .stdin(Stdio::null())
         .stdout(Stdio::null())
@@ -143,6 +143,9 @@ pub fn show_folder(state_file: &Path, id: u32) -> Result<()> {
         .map_err(|e| {
             Error::ShowFolder(format!("could not start xdg-open to show the folder: {e}"))
         })?;
+    // Somebody has to wait for its end, or it stays in the process list for as
+    // long as this program runs.
+    std::thread::spawn(move || opener.wait());
     Ok(())
 }
 

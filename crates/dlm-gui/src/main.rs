@@ -1,6 +1,7 @@
 //! dlm's desktop window. The page in `ui/` is what you see; this is the part
 //! behind it. It never downloads anything itself: the daemon does.
 
+mod actions;
 mod commands;
 mod daemon;
 mod view;
@@ -22,12 +23,13 @@ const WATCH_EVERY: Duration = Duration::from_millis(500);
 fn main() -> anyhow::Result<()> {
     let env = Env::of_this_computer()?;
     tauri::Builder::default()
-        .manage(Seen::default())
-        .manage(env.clone())
         // Must be the first plugin: a second start ends here.
         .plugin(tauri_plugin_single_instance::init(|app, _args, _dir| {
             show_window(app);
         }))
+        .plugin(tauri_plugin_dialog::init())
+        .manage(Seen::default())
+        .manage(env.clone())
         .invoke_handler(tauri::generate_handler![
             commands::queue,
             commands::problem,
@@ -37,6 +39,14 @@ fn main() -> anyhow::Result<()> {
             commands::use_this_dlm,
             commands::autostart,
             commands::set_autostart,
+            commands::add,
+            commands::pause,
+            commands::resume,
+            commands::pause_all,
+            commands::resume_all,
+            commands::clear,
+            commands::remove,
+            commands::show_folder,
         ])
         .setup(|app| {
             let app = app.handle().clone();
