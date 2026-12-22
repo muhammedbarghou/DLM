@@ -4,6 +4,7 @@ use std::process::ExitCode;
 
 use anyhow::Result;
 use dlm_core::config::Config;
+use dlm_core::control::queue_lock_path;
 use dlm_core::limit::RateLimiter;
 use dlm_core::lock::{LockKind, lock_holder};
 use dlm_core::probe::build_client;
@@ -16,7 +17,7 @@ use crate::ui;
 
 pub async fn run(args: StartArgs) -> Result<ExitCode> {
     let path = super::state_file()?;
-    if lock_holder(&super::start_lock_path(&path))? == Some(LockKind::Daemon) {
+    if lock_holder(&queue_lock_path(&path))? == Some(LockKind::Daemon) {
         return super::follow::run(args).await;
     }
     let config = Config::load()?;

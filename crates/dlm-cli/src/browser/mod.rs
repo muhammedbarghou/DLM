@@ -8,16 +8,16 @@ mod messages;
 mod take;
 
 use std::path::Path;
-use std::process::{Command, ExitCode, Stdio};
+use std::process::ExitCode;
 use std::time::Duration;
 
-use anyhow::{Context, Result, ensure};
-use dlm_core::error::Error;
-use dlm_core::state::{AppState, DownloadItem, DownloadStatus};
+use anyhow::Result;
+use dlm_core::control;
+use dlm_core::state::{AppState, DownloadStatus};
 use tokio::sync::mpsc::{self, UnboundedReceiver};
-use tokio::time::{Instant, sleep};
+use tokio::time::sleep;
 
-use crate::commands::{clear, pause, remove, resume, state_file};
+use crate::commands::state_file;
 use messages::{Reply, Request, list, read_message, write_message};
 
 /// The extension's ID. It follows from `key` in `extension/manifest.json`.
@@ -34,9 +34,6 @@ pub fn started_by_browser(first_arg: Option<&str>) -> bool {
 
 /// How often `watch` looks for changes in the queue.
 const WATCH_EVERY: Duration = Duration::from_millis(500);
-
-/// How long to wait for a running download to stop before removing it.
-const STOP_TIMEOUT: Duration = Duration::from_secs(10);
 
 /// Requests from the browser; closed once the browser closes the connection.
 type Requests = UnboundedReceiver<Result<Request>>;
@@ -106,55 +103,18 @@ async fn act(state_file: &Path, request: Request) -> Result<()> {
     match request {
         // `run` handles these: they have no single answer.
         Request::Watch | Request::Download(_) => {}
-        Request::Pause { id } => drop(pause::pause(state_file, Some(id))?),
-        Request::Resume { id } => drop(resume::resume(state_file, Some(id))?),
-        Request::PauseAll => drop(pause::pause(state_file, None)?),
-        Request::ResumeAll => drop(resume::resume(state_file, None)?),
-        Request::Clear => drop(clear::clear(state_file)?),
+        Request::Pause { id } => drop(control::pause(state_file, id)?),
+        Request::Resume { id } => drop(control::resume(state_file, id)?),
+        Request::PauseAll => drop(control::pause_all(state_file)?),
+        Request::ResumeAll => drop(control::resume_all(state_file)?),
+        Request::Clear => drop(control::clear(state_file)?),
         Request::Remove { id } => {
             // The partial file goes too, but never a finished one.
-            stop_and_remove(state_file, id, |i| i.status != DownloadStatus::Completed).await?;
+            control::stop_and_remove(state_file, id, |i| i.status != DownloadStatus::Completed)
+                .await?;
         }
-        Request::ShowFolder { id } => show_folder(state_file, id)?,
+        Request::ShowFolder { id } => control::show_folder(state_file, id)?,
     }
-    Ok(())
-}
-
-/// Takes item `id` out of the queue, stopping it first if it is downloading.
-/// Deletes its partial or finished file if `delete` says so.
-async fn stop_and_remove(
-    state_file: &Path,
-    id: u32,
-    delete: impl Fn(&DownloadItem) -> bool,
-) -> Result<()> {
-    // Held, the queue can't start it meanwhile. An error means it is already
-    // completed or gone, which `remove` below handles.
-    let _ = pause::pause(state_file, Some(id));
-    let deadline = Instant::now() + STOP_TIMEOUT;
-    loop {
-        match remove::remove(state_file, id, &delete) {
-            Err(Error::Busy(_)) if Instant::now() < deadline => {
-                sleep(Duration::from_millis(100)).await;
-            }
-            result => return Ok(result.map(drop)?),
-        }
-    }
-}
-
-/// Opens the folder of item `id` in the file manager. Never the file itself.
-fn show_folder(state_file: &Path, id: u32) -> Result<()> {
-    let state = AppState::load(state_file)?;
-    let index = state.index_of(id).ok_or(Error::NotFound(id))?;
-    let folder = &state.items[index].output_dir;
-    ensure!(folder.is_dir(), "{} doesn't exist", folder.display());
-    // Its output must not end up between our messages.
-    Command::new("xdg-open")
-        .arg(folder)
-        .stdin(Stdio::null())
-        .stdout(Stdio::null())
-        .stderr(Stdio::null())
-        .spawn()
-        .context("could not start xdg-open to show the folder")?;
     Ok(())
 }
 

@@ -4,7 +4,7 @@ use std::path::Path;
 use std::process::ExitCode;
 
 use anyhow::Result;
-use dlm_core::state::AppState;
+use dlm_core::control;
 
 pub fn run(id: Option<u32>) -> Result<ExitCode> {
     println!("{}", pause(&super::state_file()?, id)?);
@@ -13,14 +13,14 @@ pub fn run(id: Option<u32>) -> Result<ExitCode> {
 
 /// Pauses item `id`, or every unfinished item without one, and says so.
 pub fn pause(state_file: &Path, id: Option<u32>) -> dlm_core::error::Result<String> {
-    AppState::modify(state_file, |state| {
-        let running = super::queue_is_running(state_file)?;
-        Ok(match id {
-            None => format!("Paused {}", super::downloads(state.hold_all(running))),
-            Some(id) if state.hold(id, running)? => {
-                format!("Paused #{id}  {}", super::name_of(state, id))
-            }
-            Some(id) => format!("#{id} is already paused"),
-        })
+    let Some(id) = id else {
+        let count = control::pause_all(state_file)?;
+        return Ok(format!("Paused {}", super::downloads(count)));
+    };
+    let change = control::pause(state_file, id)?;
+    Ok(if change.changed {
+        format!("Paused #{id}  {}", change.name)
+    } else {
+        format!("#{id} is already paused")
     })
 }

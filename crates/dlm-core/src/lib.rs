@@ -2,6 +2,7 @@
 
 pub mod checksum;
 pub mod config;
+pub mod control;
 pub mod downloader;
 pub mod error;
 pub mod follow;

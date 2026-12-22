@@ -6,6 +6,7 @@ use std::time::Duration;
 
 use anyhow::{Error, Result, anyhow, bail};
 use dlm_core::config::Config;
+use dlm_core::control::{queue_is_running, stop_and_remove};
 use dlm_core::probe::{Expected, build_client, probe, sanitize_file_name, validate_url};
 use dlm_core::request::build_headers;
 use dlm_core::state::{AppState, DownloadItem, DownloadStatus, ItemOptions};
@@ -13,9 +14,9 @@ use tokio::time::error::Elapsed;
 use tokio::time::{Instant, sleep, timeout_at};
 
 use super::messages::{Candidate, Offer, Reply};
-use super::{Requests, send, stop_and_remove};
+use super::{Requests, send};
 use crate::commands::add::resolve_output;
-use crate::commands::{checked_request, queue_is_running};
+use crate::commands::checked_request;
 
 /// Time for the whole decision. The browser stops waiting for the extension
 /// after 15 seconds and downloads the file itself.
